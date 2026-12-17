@@ -23,6 +23,9 @@ A simple Pomodoro timer for studying, built in Python with [Streamlit](https://s
   (5 alarm sounds with volume and repeat, ticking / white noise / brown noise focus sounds), Theme (your own
   colors, 12/24-hour, dark mode while running, a small always-on-top window) and Notification (reminder
   N minutes before the end, desktop notifications).
+- **Album cover background** (optional): connect Spotify and the background becomes the cover of whatever
+  song is playing on your Spotify account (the in-page player, your phone or your computer). Read-only.
+  Setup steps are below.
 - Simple task list; the first unfinished task is shown under the timer.
 - Settings, music link and tasks are remembered in your browser.
 
@@ -50,6 +53,28 @@ The app goes to sleep after a while with no visitors; opening it wakes it in a f
   drop in your `.mp3`/`.m4a` files and commit. They show up under **Music → My songs** after the app redeploys.
 - **Just for now:** **Music → My songs → Upload a song**. Uploads are lost when the app restarts or sleeps.
 
+## Spotify album cover background (optional)
+
+1. In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), open your app → **Settings**.
+2. Under **Redirect URIs** add your app's address exactly, with the trailing slash, e.g.
+   `https://custom-pom.streamlit.app/` (use the address in your browser's bar when the app is open), and **Save**.
+3. Copy the **Client ID** and the **Client secret** (View client secret).
+4. On [share.streamlit.io](https://share.streamlit.io) open your app's **⋮ → Settings → Secrets**, paste this with
+   your values, and **Save**:
+
+   ```toml
+   [spotify]
+   client_id = "paste-client-id"
+   client_secret = "paste-client-secret"
+   redirect_uri = "https://custom-pom.streamlit.app/"
+   ```
+
+5. In custom-pom open **Setting → Spotify → Connect Spotify**, agree, and keep using the tab that opens.
+
+The app only asks for permission to see what's playing (`user-read-currently-playing`), checks every 5 seconds,
+and remembers the sign-in in your browser. Never put the client secret in the code or commit it; it only
+belongs in Streamlit's Secrets box (or a local `.streamlit/secrets.toml`, which is git-ignored).
+
 ## How it's built
 
 | File | What it does |
@@ -58,7 +83,9 @@ The app goes to sleep after a while with no visitors; opening it wakes it in a f
 | `pom/settings.py` | Default timer settings (25/5/15, auto-continue) and validation |
 | `pom/music.py` | Works out whether a pasted link is YouTube, Spotify or an audio file |
 | `pom/library.py` | Your own songs in `static/music/` and uploads |
+| `pom/spotify.py` | Read-only Spotify sign-in and "what's playing now" for the album cover |
 | `pom/component.py` | Registers the in-browser timer as a Streamlit component |
+| `pom/frontend/art.js` / `art.css` | The album-cover background layer |
 | `pom/frontend/timer.js` / `timer.css` | The countdown, alarm and focus sounds, small window, and play/pause of the embedded player |
 
 Streamlit runs Python on a server, so a second-by-second countdown that can pause a YouTube video and ring a

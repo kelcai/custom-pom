@@ -1,0 +1,24 @@
+.cp-art { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity 0.8s ease; background: #000; }
+html.cp-has-art .cp-art { opacity: 1; }
+.cp-art-blur, .cp-art-cover { position: absolute; background-position: center; background-repeat: no-repeat; transition: background-image 0.6s ease; }
+/* soft, blurred version of the cover filling the screen */
+.cp-art-blur { inset: -60px; background-size: cover; filter: blur(40px) saturate(1.2) brightness(0.8); }
+/* the cover itself, big and sharp, centred */
+.cp-art-cover {
+  top: 50%;
+  left: 50%;
+  width: min(80vh, 80vw);
+  height: min(80vh, 80vw);
+  transform: translate(-50%, -50%);
+  background-size: cover;
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  opacity: 0.35;
+}
+html.cp-ui-hidden .cp-art-cover { opacity: 1; }
+.cp-art-tint { position: absolute; inset: 0; background: var(--cp-bg, #ba4949); opacity: 0.3; transition: opacity 0.35s ease, background-color 0.6s ease; }
+html.cp-ui-hidden .cp-art-tint { opacity: 0; }
+html.cp-has-art body { background: #000; }
+html.cp-has-art .stApp, html.cp-has-art [data-testid="stAppViewContainer"] { background: transparent !important; }
+html.cp-has-art .stApp { z-index: 1; }
+html.cp-has-art .cp-card { background: rgba(0, 0, 0, 0.3); backdrop-filter: blur(3px); }

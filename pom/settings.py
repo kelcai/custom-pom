@@ -28,6 +28,7 @@ BOOL_SETTINGS: dict[str, bool] = {
     "video_background": True,
     "dark_when_running": False,
     "notify": False,
+    "album_art_background": True,
 }
 # key -> (default, allowed values)
 CHOICE_SETTINGS: dict[str, tuple[str, tuple[str, ...]]] = {

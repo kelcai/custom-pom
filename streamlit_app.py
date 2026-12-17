@@ -5,12 +5,13 @@ Run locally:   streamlit run streamlit_app.py
 
 from __future__ import annotations
 
+import html
 import re
 
 import streamlit as st
 
-from pom import library
-from pom.component import timer
+from pom import library, spotify
+from pom.component import album_art, timer
 from pom.music import MusicLinkError, MusicSource, parse_music_link
 from pom.settings import (
     ALARM_LABELS,
@@ -32,6 +33,12 @@ ss.setdefault("tasks", [])
 ss.setdefault("hydrated", False)
 ss.setdefault("bell_nonce", 0)
 ss.setdefault("adding_task", False)
+ss.setdefault("spotify_tokens", None)
+
+try:
+    SPOTIFY = spotify.load_config(st.secrets)
+except Exception:  # no secrets at all
+    SPOTIFY = None
 
 # ------------------------------------------------------------------ page styling
 
@@ -89,6 +96,28 @@ html.cp-has-bg .stApp { z-index: 1; }
 st.html(PAGE_CSS)
 
 
+# ------------------------------------------------------------------ Spotify sign-in (read-only, for album covers)
+
+def handle_spotify_callback() -> None:
+    qp = st.query_params
+    if "error" in qp and "state" in qp:
+        st.toast(f"Spotify sign-in was cancelled ({qp['error']}).", icon="⚠️")
+        st.query_params.clear()
+    elif "code" in qp and "state" in qp and SPOTIFY:
+        if spotify.check_state(SPOTIFY, qp["state"]):
+            try:
+                ss.spotify_tokens = spotify.exchange_code(SPOTIFY, qp["code"])
+                st.toast("Spotify connected. The background will follow the song you're playing.", icon="✅")
+            except spotify.SpotifyError as exc:
+                st.toast(str(exc), icon="⚠️")
+        else:
+            st.toast("That Spotify sign-in link expired. Try Connect Spotify again.", icon="⚠️")
+        st.query_params.clear()
+
+
+handle_spotify_callback()
+
+
 # ------------------------------------------------------------------ helpers
 
 def set_music(url: str) -> str | None:
@@ -118,6 +147,9 @@ def hydrate(saved: dict) -> None:
     ss.settings = clean_settings(saved.get("settings"))
     ss.tasks = clean_tasks(saved.get("tasks"))
     set_music(saved.get("music_url") if isinstance(saved.get("music_url"), str) else "")
+    token = saved.get("spotify_refresh_token")
+    if isinstance(token, str) and token and not ss.spotify_tokens:
+        ss.spotify_tokens = {"refresh_token": token, "access_token": None, "expires_at": 0}
     ss.hydrated = True
 
 
@@ -282,6 +314,27 @@ def settings_dialog() -> None:
         "Desktop Notification", help="Pop-up when a session ends. Your browser asks for permission the next time you press START."
     ).toggle("Desktop Notification", s["notify"], label_visibility=hide, width="content")
 
+    section("🎧 Spotify")
+    if not SPOTIFY:
+        st.caption(
+            "Add your Spotify developer app's keys to this app's Secrets to show the album cover of "
+            "whatever you're playing on Spotify as the background (steps in the README)."
+        )
+    elif ss.spotify_tokens:
+        s["album_art_background"] = row(
+            "Album Cover Background", help="Use the cover of the song playing on your Spotify as the background."
+        ).toggle("Album Cover Background", s["album_art_background"], label_visibility=hide, width="content")
+        if st.button("Disconnect Spotify"):
+            ss.spotify_tokens = None
+            ss.settings = clean_settings(s)
+            st.rerun()
+    else:
+        st.link_button("Connect Spotify", spotify.authorize_url(SPOTIFY), type="primary")
+        st.caption(
+            "Read-only: custom-pom can only see which song is playing. Spotify opens in a new tab; "
+            "after you agree, custom-pom opens there connected. Keep using that tab."
+        )
+
     ss.settings = clean_settings(s)
     st.divider()
     if st.button("OK", type="primary", width="stretch"):
@@ -312,6 +365,7 @@ prefs = {
     "settings": ss.settings,
     "music_url": ss.music_url,
     "tasks": ss.tasks,
+    "spotify_refresh_token": (ss.spotify_tokens or {}).get("refresh_token"),
 }
 result = timer(
     {
@@ -327,6 +381,33 @@ result = timer(
 if not ss.hydrated and isinstance(result.saved, dict):
     hydrate(result.saved)
     st.rerun()
+
+@st.fragment(run_every=5)
+def spotify_now_playing() -> None:
+    """Every 5 seconds: ask Spotify what's playing and update the album-cover background."""
+    if not (SPOTIFY and ss.spotify_tokens and ss.settings["album_art_background"]):
+        album_art(None, False)
+        return
+    try:
+        ss.spotify_tokens = spotify.ensure_fresh(SPOTIFY, ss.spotify_tokens)
+        track = spotify.now_playing(ss.spotify_tokens)
+    except spotify.SpotifyError as exc:
+        if "expired" in str(exc) or "isn't connected" in str(exc):
+            ss.spotify_tokens = None
+        st.caption(f"⚠️ {exc}")
+        track = None
+    album_art(track["image_url"] if track and track["is_playing"] else None, True)
+    if track and track["is_playing"]:
+        st.html(
+            '<div style="text-align:center;font-size:13px;opacity:.8;margin-top:-6px">🎧 '
+            f'{html.escape(track["title"])} · {html.escape(track["artist"])}</div>'
+        )
+
+
+if SPOTIFY and ss.spotify_tokens:
+    spotify_now_playing()
+else:
+    album_art(None, False)
 
 if result.done and ss.settings["auto_check_tasks"] and task_now:
     task_now["done"] = True

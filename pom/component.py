@@ -33,3 +33,16 @@ def timer(data: dict):
         on_saved_change=lambda: None,
         on_done_change=lambda: None,
     )
+
+
+_ART = st.components.v2.component(
+    "custom_pom_album_art",
+    css=(FRONTEND / "art.css").read_text(encoding="utf-8"),
+    js=(FRONTEND / "art.js").read_text(encoding="utf-8"),
+    isolate_styles=False,
+)
+
+
+def album_art(image_url: str | None, enabled: bool) -> None:
+    """Show (or clear) the album-cover background."""
+    _ART(key="custom_pom_album_art", data={"image_url": image_url, "enabled": enabled})
