@@ -1,2 +1,1 @@
 streamlit>=1.68
-requests>=2.31

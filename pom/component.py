@@ -23,11 +23,9 @@ _RENDERER = st.components.v2.component(
 
 
 def timer(data: dict):
-    """Mount the timer. Returns a result with `.saved` (browser-saved prefs, sent once)
-    and `.event` (a play/pause event, delivered once per change)."""
+    """Mount the timer. Returns a result with `.saved` (browser-saved prefs, sent once)."""
     return _RENDERER(
         key="custom_pom_timer",
         data=data,
         on_saved_change=lambda: None,
-        on_event_change=lambda: None,
     )

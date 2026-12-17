@@ -1,7 +1,6 @@
 // custom-pom timer: the small part that has to run in the browser.
-// Python (streamlit_app.py) owns settings, tasks, the music link and Spotify app control.
-// This file keeps the countdown ticking, plays/pauses the embedded music, rings the bell,
-// and tells Python when music should play or pause so it can drive the Spotify app too.
+// Python (streamlit_app.py) owns settings, tasks and the music link.
+// This file keeps the countdown ticking, plays/pauses the embedded music and rings the bell.
 
 const STORAGE_KEY = "custom-pom:v1";
 const MODES = {
@@ -24,7 +23,6 @@ const S = (window.__customPom ||= {
   data: null,
   ui: null,
   tick: null,
-  sendEvent: null,
   audioCtx: null,
 });
 
@@ -114,6 +112,7 @@ const music = {
     const key = src ? JSON.stringify(src) : null;
     if (key === this.key) return;
     this.clear();
+    S.previewing = false;
     this.key = key;
     if (!src) return;
     this.kind = src.kind;
@@ -165,7 +164,11 @@ const music = {
             this.ytReady = true;
             this.volume();
             if (src.playlist_id) this.yt.setLoop(true);
-            if (S.musicWanted) this.play();
+            if (S.musicWanted || S.previewing) this.play();
+          },
+          onError: (e) => {
+            const why = { 2: "the link looks wrong", 5: "it can't play in a web page", 100: "it was removed or is private", 101: "its owner doesn't allow it to play on other sites", 150: "its owner doesn't allow it to play on other sites", 153: "YouTube refused the embed" }[e.data] || `error ${e.data}`;
+            showNote(`That YouTube video can't play here: ${why}. Try a different video.`);
           },
         },
       });
@@ -192,7 +195,7 @@ const music = {
       api.createController(holder, { uri: src.spotify_uri, width: "100%", height: 152 }, (controller) => {
         if (this.key !== key) { controller.destroy(); return; }
         this.sp = controller;
-        if (S.musicWanted) this.play();
+        if (S.musicWanted || S.previewing) this.play();
       });
     };
     if (window.__cpSpotifyApi) build(window.__cpSpotifyApi);
@@ -239,13 +242,17 @@ const music = {
 
 // Music should play while the timer runs a focus session (and during breaks if the
 // "pause music during breaks" setting is off).
-function syncMusic(reason) {
+function syncMusic() {
   const want = S.running && (S.mode === "focus" || !S.settings.pause_music_on_break);
-  if (want === S.musicWanted) return;
+  const wasPreviewing = S.previewing;
+  S.previewing = false;
+  if (want === S.musicWanted) {
+    if (wasPreviewing && !want) music.pause();
+    return;
+  }
   S.musicWanted = want;
   if (want) music.play();
   else music.pause();
-  S.sendEvent?.({ action: want ? "play" : "pause", reason, mode: S.mode, at: Date.now() });
 }
 
 // ---------------------------------------------------------------- the visual (YouTube) layer
@@ -349,6 +356,11 @@ const ROOT_HTML = `
     <div class="cp-round">#1</div>
     <div class="cp-message">Time to focus!</div>
   </div>
+  <div class="cp-np cp-hidden">
+    <span class="cp-np-icon">♪</span>
+    <span class="cp-np-label"></span>
+    <button type="button" class="cp-np-btn">▶ Preview</button>
+  </div>
   <div class="cp-note cp-hidden"></div>
   <div class="cp-spotify cp-hidden"></div>
 </div>`;
@@ -379,6 +391,9 @@ function buildUI(parent) {
     round: root.querySelector(".cp-round"),
     message: root.querySelector(".cp-message"),
     note: root.querySelector(".cp-note"),
+    np: root.querySelector(".cp-np"),
+    npLabel: root.querySelector(".cp-np-label"),
+    npBtn: root.querySelector(".cp-np-btn"),
     spotify: root.querySelector(".cp-spotify"),
   };
   ui.start.onclick = () => {
@@ -387,6 +402,18 @@ function buildUI(parent) {
     S.running ? pause() : start();
   };
   ui.skip.onclick = () => finish({ skipped: true });
+  ui.npBtn.onclick = () => {
+    // Try the music without starting the timer.
+    audioCtx();
+    if (S.previewing) {
+      S.previewing = false;
+      music.pause();
+    } else {
+      S.previewing = true;
+      music.play();
+    }
+    render();
+  };
   ui.tabs.forEach((tab) => {
     tab.onclick = () => {
       if (tab.dataset.mode === S.mode && !S.running) return;
@@ -414,6 +441,13 @@ function render() {
   ui.round.textContent = `#${S.mode === "focus" ? S.completed + 1 : S.completed}`;
   const task = S.data?.current_task;
   ui.message.textContent = S.mode === "focus" && task ? task : m.message;
+  const src = S.data?.music;
+  ui.np.classList.toggle("cp-hidden", !src);
+  if (src) {
+    ui.npLabel.textContent = src.label;
+    ui.npBtn.classList.toggle("cp-hidden", S.running);
+    ui.npBtn.textContent = S.previewing ? "❚❚ Stop preview" : "▶ Preview";
+  }
   document.documentElement.style.setProperty("--cp-bg", m.color);
   document.title = `${fmt(S.remaining)} - ${S.mode === "focus" ? "Time to focus!" : "Time for a break!"}`;
 }
@@ -449,11 +483,10 @@ function readSaved() {
 // ---------------------------------------------------------------- entry point
 
 export default function (component) {
-  const { data, setStateValue, setTriggerValue, parentElement } = component;
+  const { data, setStateValue, parentElement } = component;
   if (!data) return;
 
   S.data = data;
-  S.sendEvent = (evt) => setTriggerValue("event", evt);
 
   if (!data.hydrated) {
     // Hand Python whatever this browser saved last time (settings, music link, tasks).
@@ -473,5 +506,6 @@ export default function (component) {
     ringBell();
   }
 
+  S.music = music; // handy for debugging in the browser console
   if (!S.tick) S.tick = setInterval(tick, 250);
 }

@@ -20,7 +20,6 @@ BOOL_SETTINGS: dict[str, bool] = {
     "auto_focus": True,
     "pause_music_on_break": True,
     "video_background": True,
-    "spotify_app_control": True,
 }
 
 DEFAULTS: dict[str, Any] = {k: v[0] for k, v in NUMBER_SETTINGS.items()} | dict(BOOL_SETTINGS)
