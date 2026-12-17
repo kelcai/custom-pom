@@ -8,3 +8,7 @@ showSidebarNavigation = false
 
 [browser]
 gatherUsageStats = false
+
+[server]
+enableStaticServing = true
+maxUploadSize = 50

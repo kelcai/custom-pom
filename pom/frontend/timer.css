@@ -4,6 +4,7 @@
 .cp-root { color: #fff; font-family: "Arial Rounded MT Bold", "Nunito", "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; }
 
 .cp-card {
+  position: relative;
   max-width: 480px;
   margin: 0 auto;
   background: rgba(255, 255, 255, 0.1);
@@ -12,6 +13,21 @@
   text-align: center;
 }
 html.cp-has-bg .cp-card { background: rgba(0, 0, 0, 0.28); backdrop-filter: blur(3px); }
+
+.cp-pip {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: none;
+  border: none;
+  color: #fff;
+  opacity: 0.6;
+  cursor: pointer;
+  padding: 4px;
+}
+.cp-pip:hover { opacity: 1; }
+.cp-pip svg { width: 18px; height: 18px; display: block; }
+.cp-finish { font-size: 13px; opacity: 0.7; margin-top: 6px; min-height: 1em; }
 
 .cp-tabs { display: flex; justify-content: center; gap: 4px; flex-wrap: wrap; }
 .cp-tab {

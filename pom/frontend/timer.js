@@ -4,9 +4,9 @@
 
 const STORAGE_KEY = "custom-pom:v1";
 const MODES = {
-  focus: { label: "Pomodoro", color: "#ba4949", message: "Time to focus!" },
-  short: { label: "Short Break", color: "#38858a", message: "Time for a break!" },
-  long: { label: "Long Break", color: "#397097", message: "Time for a long break!" },
+  focus: { label: "Pomodoro", colorKey: "color_focus", message: "Time to focus!" },
+  short: { label: "Short Break", colorKey: "color_short", message: "Time for a break!" },
+  long: { label: "Long Break", colorKey: "color_long", message: "Time for a long break!" },
 };
 
 // One runtime per page. Streamlit calls the default export on every rerun, so all
@@ -24,6 +24,8 @@ const S = (window.__customPom ||= {
   ui: null,
   tick: null,
   audioCtx: null,
+  reminded: false,
+  pip: null,
 });
 
 // ---------------------------------------------------------------- helpers
@@ -48,7 +50,7 @@ function loadScriptOnce(src) {
   document.head.appendChild(tag);
 }
 
-// ---------------------------------------------------------------- bell (Web Audio, no file needed)
+// ---------------------------------------------------------------- sounds (all synthesized, no files needed)
 
 function audioCtx() {
   if (!S.audioCtx) {
@@ -60,41 +62,141 @@ function audioCtx() {
   return S.audioCtx;
 }
 
-function strike(ctx, at, volume) {
-  const base = 880;
-  const partials = [
-    [1, 1.0, 2.8],
-    [2.0, 0.45, 1.8],
-    [2.76, 0.35, 1.4],
-    [5.4, 0.18, 0.9],
-    [8.93, 0.08, 0.6],
-  ];
+function tone(ctx, out, { at, freq, type = "sine", attack = 0.005, decay = 0.5, amp = 1, glideTo = null }) {
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, at);
+  if (glideTo) osc.frequency.exponentialRampToValueAtTime(glideTo, at + decay);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(amp, at + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + decay);
+  osc.connect(g).connect(out);
+  osc.start(at);
+  osc.stop(at + decay + 0.05);
+}
+
+// Each alarm plays once starting at `at` and returns how long it lasts (seconds).
+const ALARMS = {
+  bell(ctx, out, at) {
+    for (let i = 0; i < 3; i++) {
+      const t = at + i * 0.9;
+      [[1, 1, 2.8], [2, 0.45, 1.8], [2.76, 0.35, 1.4], [5.4, 0.18, 0.9], [8.93, 0.08, 0.6]].forEach(([r, amp, d]) =>
+        tone(ctx, out, { at: t, freq: 880 * r, amp: amp * 0.5, attack: 0.008, decay: d })
+      );
+    }
+    return 3.2;
+  },
+  kitchen(ctx, out, at) {
+    // a mechanical timer's rapid ringing
+    for (let i = 0; i < 28; i++) tone(ctx, out, { at: at + i * 0.07, freq: 2300, type: "triangle", amp: 0.35, decay: 0.06 });
+    return 2.2;
+  },
+  digital(ctx, out, at) {
+    for (let r = 0; r < 3; r++)
+      for (let i = 0; i < 4; i++)
+        tone(ctx, out, { at: at + r * 0.9 + i * 0.12, freq: 1000, type: "square", amp: 0.18, attack: 0.002, decay: 0.08 });
+    return 2.8;
+  },
+  wood(ctx, out, at) {
+    for (let i = 0; i < 3; i++) {
+      tone(ctx, out, { at: at + i * 0.35, freq: 520, amp: 0.8, attack: 0.002, decay: 0.12, glideTo: 380 });
+      tone(ctx, out, { at: at + i * 0.35, freq: 1380, amp: 0.25, attack: 0.002, decay: 0.05 });
+    }
+    return 1.3;
+  },
+  bird(ctx, out, at) {
+    for (let i = 0; i < 6; i++) {
+      const t = at + i * 0.22 + (i >= 3 ? 0.4 : 0);
+      tone(ctx, out, { at: t, freq: 2600, amp: 0.35, attack: 0.01, decay: 0.12, glideTo: 4200 });
+    }
+    return 2.0;
+  },
+};
+
+function playAlarm(name, volume, repeat) {
+  const ctx = audioCtx();
+  if (!ctx || volume <= 0) return;
   const out = ctx.createGain();
   out.gain.value = volume;
   out.connect(ctx.destination);
-  for (const [ratio, amp, decay] of partials) {
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.value = base * ratio;
-    g.gain.setValueAtTime(0.0001, at);
-    g.gain.exponentialRampToValueAtTime(amp, at + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + decay);
-    osc.connect(g).connect(out);
-    osc.start(at);
-    osc.stop(at + decay + 0.05);
-  }
+  const fn = ALARMS[name] || ALARMS.bell;
+  let t = ctx.currentTime + 0.05;
+  for (let i = 0; i < Math.max(1, repeat); i++) t += fn(ctx, out, t) + 0.3;
 }
 
-function ringBell() {
+function ringAlarm() {
+  const st = S.settings;
+  playAlarm(st.alarm_sound, st.alarm_volume / 100, st.alarm_repeat);
+}
+
+function ringReminder() {
   const ctx = audioCtx();
   if (!ctx) return;
-  const vol = (S.settings?.bell_volume ?? 70) / 100;
-  if (vol <= 0) return;
-  const now = ctx.currentTime + 0.05;
-  strike(ctx, now, vol * 0.5);
-  strike(ctx, now + 0.9, vol * 0.5);
-  strike(ctx, now + 1.8, vol * 0.5);
+  const out = ctx.createGain();
+  out.gain.value = Math.max(0.15, S.settings.alarm_volume / 100) * 0.6;
+  out.connect(ctx.destination);
+  const t = ctx.currentTime + 0.05;
+  tone(ctx, out, { at: t, freq: 1320, amp: 0.5, decay: 0.25 });
+  tone(ctx, out, { at: t + 0.3, freq: 1320, amp: 0.5, decay: 0.25 });
+}
+
+// Background "focus sound": ticking or noise while a focus session runs.
+const focusSound = {
+  current: null, // { kind, stop() }
+  update() {
+    const st = S.settings;
+    const want = S.running && S.mode === "focus" && st.focus_sound !== "none" && st.focus_sound_volume > 0 ? st.focus_sound : null;
+    if (this.current && (this.current.kind !== want)) {
+      this.current.stop();
+      this.current = null;
+    }
+    if (this.current) this.current.gain.gain.value = st.focus_sound_volume / 100;
+    if (!want || this.current) return;
+    const ctx = audioCtx();
+    if (!ctx) return;
+    const gain = ctx.createGain();
+    gain.gain.value = st.focus_sound_volume / 100;
+    gain.connect(ctx.destination);
+    if (want === "white_noise" || want === "brown_noise") {
+      const len = ctx.sampleRate * 4;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        if (want === "brown_noise") {
+          last = (last + 0.02 * w) / 1.02;
+          d[i] = last * 3.5;
+        } else d[i] = w * 0.25;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(gain);
+      src.start();
+      this.current = { kind: want, gain, stop: () => { try { src.stop(); } catch (e) {} gain.disconnect(); } };
+    } else {
+      const every = want === "tick_fast" ? 0.5 : 1.0;
+      let next = ctx.currentTime + 0.05;
+      let n = 0;
+      const timer = setInterval(() => {
+        while (next < ctx.currentTime + 0.3) {
+          tone(ctx, gain, { at: next, freq: n % 2 ? 1800 : 1500, type: "square", amp: 0.25, attack: 0.001, decay: 0.03 });
+          next += every;
+          n++;
+        }
+      }, 100);
+      this.current = { kind: want, gain, stop: () => { clearInterval(timer); gain.disconnect(); } };
+    }
+  },
+};
+
+function notify(text) {
+  if (!S.settings.notify || !("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    new Notification("custom-pom", { body: text, silent: true });
+  } catch (e) {}
 }
 
 // ---------------------------------------------------------------- music players
@@ -253,6 +355,7 @@ function syncMusic() {
   S.musicWanted = want;
   if (want) music.play();
   else music.pause();
+  S.sendEvent?.("music", { action: want ? "play" : "pause", at: Date.now() });
 }
 
 // ---------------------------------------------------------------- the visual (YouTube) layer
@@ -285,10 +388,14 @@ function setMode(mode) {
   S.remaining = lengthOf(mode);
   S.fresh = true;
   S.running = false;
+  S.reminded = false;
 }
 
 function start() {
   audioCtx(); // unlock audio on the user's click
+  if (S.settings.notify && "Notification" in window && Notification.permission === "default") {
+    Notification.requestPermission();
+  }
   S.running = true;
   S.fresh = false;
   S.endAt = Date.now() + S.remaining * 1000;
@@ -303,7 +410,8 @@ function pause() {
 }
 
 function finish({ skipped = false } = {}) {
-  if (!skipped) ringBell();
+  if (!skipped) ringAlarm();
+  const wasFocus = S.mode === "focus";
   let next;
   let auto;
   if (S.mode === "focus") {
@@ -321,6 +429,8 @@ function finish({ skipped = false } = {}) {
     S.endAt = Date.now() + S.remaining * 1000;
   }
   syncMusic(skipped ? "skip" : "finished");
+  if (wasFocus && !skipped) S.sendEvent?.("done", { at: Date.now() });
+  if (!skipped) notify(wasFocus ? "Focus session done. Time for a break!" : "Break's over. Time to focus!");
   render();
 }
 
@@ -331,7 +441,55 @@ function tick() {
     S.remaining = left;
     render();
   }
+  const remindAt = (S.settings.reminder_min || 0) * 60;
+  if (remindAt > 0 && !S.reminded && left > 0 && left <= remindAt && lengthOf(S.mode) > remindAt) {
+    S.reminded = true;
+    ringReminder();
+  }
   if (left <= 0) finish();
+}
+
+// ---------------------------------------------------------------- small window (Document Picture-in-Picture)
+
+async function openSmallWindow() {
+  if (S.pip && !S.pip.closed) {
+    S.pip.close();
+    return;
+  }
+  if (!("documentPictureInPicture" in window)) {
+    showNote("Small window needs Chrome or Edge on a computer.");
+    return;
+  }
+  try {
+    const win = await window.documentPictureInPicture.requestWindow({ width: 260, height: 150 });
+    win.document.body.innerHTML = `
+      <style>
+        body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+               font-family: "Arial Rounded MT Bold", "Nunito", system-ui, sans-serif; color: #fff; transition: background .5s; }
+        .t { font-size: 64px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+        .m { opacity: .85; margin-top: 6px; font-size: 14px; }
+        button { margin-top: 10px; border: none; border-radius: 4px; background: #fff; font-weight: 700; padding: 6px 18px; cursor: pointer; }
+      </style>
+      <div class="t"></div><div class="m"></div><button type="button"></button>`;
+    win.document.querySelector("button").onclick = () => (S.running ? pause() : start());
+    win.addEventListener("pagehide", () => (S.pip = null));
+    S.pip = win;
+    render();
+  } catch (e) {
+    showNote("Couldn't open the small window.");
+  }
+}
+
+function renderSmallWindow(color) {
+  const win = S.pip;
+  if (!win || win.closed) return;
+  const d = win.document;
+  d.body.style.background = color;
+  d.querySelector(".t").textContent = fmt(S.remaining);
+  d.querySelector(".m").textContent = MODES[S.mode].message;
+  const b = d.querySelector("button");
+  b.textContent = S.running ? "PAUSE" : "START";
+  b.style.color = color;
 }
 
 // ---------------------------------------------------------------- UI
@@ -339,6 +497,9 @@ function tick() {
 const ROOT_HTML = `
 <div class="cp-root">
   <section class="cp-card">
+    <button type="button" class="cp-pip" title="Small window (stays on top of other windows)" aria-label="Small window">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 7h-8v6h8V7zm2-4H3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H3V5h18v14z"/></svg>
+    </button>
     <div class="cp-tabs">
       <button type="button" class="cp-tab" data-mode="focus">Pomodoro</button>
       <button type="button" class="cp-tab" data-mode="short">Short Break</button>
@@ -355,6 +516,7 @@ const ROOT_HTML = `
   <div class="cp-status">
     <div class="cp-round">#1</div>
     <div class="cp-message">Time to focus!</div>
+    <div class="cp-finish"></div>
   </div>
   <div class="cp-np cp-hidden">
     <span class="cp-np-icon">♪</span>
@@ -394,6 +556,8 @@ function buildUI(parent) {
     np: root.querySelector(".cp-np"),
     npLabel: root.querySelector(".cp-np-label"),
     npBtn: root.querySelector(".cp-np-btn"),
+    finish: root.querySelector(".cp-finish"),
+    pip: root.querySelector(".cp-pip"),
     spotify: root.querySelector(".cp-spotify"),
   };
   ui.start.onclick = () => {
@@ -402,6 +566,7 @@ function buildUI(parent) {
     S.running ? pause() : start();
   };
   ui.skip.onclick = () => finish({ skipped: true });
+  ui.pip.onclick = openSmallWindow;
   ui.npBtn.onclick = () => {
     // Try the music without starting the timer.
     audioCtx();
@@ -448,7 +613,16 @@ function render() {
     ui.npBtn.classList.toggle("cp-hidden", S.running);
     ui.npBtn.textContent = S.previewing ? "❚❚ Stop preview" : "▶ Preview";
   }
-  document.documentElement.style.setProperty("--cp-bg", m.color);
+  const st = S.settings;
+  const color = S.running && st.dark_when_running ? "#262626" : st[m.colorKey];
+  document.documentElement.style.setProperty("--cp-bg", color);
+  if (S.running) {
+    const end = new Date(S.endAt);
+    const time = end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: st.hour_format === "12" });
+    ui.finish.textContent = `Finishes at ${time}`;
+  } else ui.finish.textContent = "";
+  focusSound.update();
+  renderSmallWindow(color);
   document.title = `${fmt(S.remaining)} - ${S.mode === "focus" ? "Time to focus!" : "Time for a break!"}`;
 }
 
@@ -483,10 +657,11 @@ function readSaved() {
 // ---------------------------------------------------------------- entry point
 
 export default function (component) {
-  const { data, setStateValue, parentElement } = component;
+  const { data, setStateValue, setTriggerValue, parentElement } = component;
   if (!data) return;
 
   S.data = data;
+  S.sendEvent = (key, evt) => setTriggerValue(key, evt);
 
   if (!data.hydrated) {
     // Hand Python whatever this browser saved last time (settings, music link, tasks).
@@ -503,7 +678,7 @@ export default function (component) {
 
   if (data.test_bell && data.test_bell !== S.lastBell) {
     S.lastBell = data.test_bell;
-    ringBell();
+    ringAlarm();
   }
 
   S.music = music; // handy for debugging in the browser console
