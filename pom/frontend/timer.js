@@ -231,7 +231,7 @@ const music = {
     try { this.sp?.destroy(); } catch (e) {}
     if (this.audio) { this.audio.pause(); this.audio.src = ""; }
     this.yt = this.sp = this.audio = null;
-    this.ytReady = this.spStarted = false;
+    this.ytReady = this.spStarted = this.spUnlocked = false;
     this.spState = { position: 0, duration: 0, paused: true, playing: false };
     this.kind = this.key = null;
     const frame = visual().querySelector(".cp-visual-frame");
@@ -310,7 +310,7 @@ const music = {
     const key = this.key;
     const build = (api) => {
       if (this.key !== key) return;
-      api.createController(holder, { uri: src.spotify_uri, width: "100%", height: 152 }, (controller) => {
+      api.createController(holder, { uri: src.spotify_uri, width: "100%", height: 352 }, (controller) => {
         if (this.key !== key) { controller.destroy(); return; }
         this.sp = controller;
         controller.addListener("playback_update", (e) => {
@@ -318,6 +318,11 @@ const music = {
           const st = this.spState;
           const ended = st.playing && isPaused && duration > 0 && (position === 0 || position >= duration - 1500);
           this.spState = { position: position / 1000, duration: duration / 1000, paused: isPaused, playing: !isPaused };
+          if (!isPaused) {
+            this.spUnlocked = true;
+            this.spStarted = true;
+            S.ui?.spotify.classList.remove("cp-spotify-nudge");
+          }
           // Loop: the embed stops at the end of a song or playlist, so start it again.
           if (ended && (S.musicWanted || S.previewing)) {
             controller.seek(0);
@@ -358,6 +363,17 @@ const music = {
     if (this.sp) {
       if (this.spStarted) this.sp.resume();
       else { this.sp.play(); this.spStarted = true; }
+      // Browsers only let the Spotify player start itself after you've pressed play inside it once.
+      if (!this.spUnlocked) {
+        const sp = this.sp;
+        setTimeout(() => {
+          if (this.sp === sp && !this.spState.playing && (S.musicWanted || S.previewing)) {
+            this.spStarted = false; // next time, start from play() again
+            S.ui?.spotify.classList.add("cp-spotify-nudge");
+            showNote("Spotify needs one tap first: press ▶ in the Spotify player below. After that the timer pauses and resumes it for you.", 15000);
+          }
+        }, 2500);
+      }
     }
     if (this.audio) this.audio.play().catch(() => showNote("Press START again to allow music to play."));
   },
@@ -688,12 +704,12 @@ const ROOT_HTML = `
 </div>`;
 
 let noteTimer = null;
-function showNote(text) {
+function showNote(text, ms = 6000) {
   if (!S.ui) return;
   S.ui.note.textContent = text;
   S.ui.note.classList.remove("cp-hidden");
   clearTimeout(noteTimer);
-  noteTimer = setTimeout(() => S.ui.note.classList.add("cp-hidden"), 6000);
+  noteTimer = setTimeout(() => S.ui.note.classList.add("cp-hidden"), ms);
 }
 
 function buildUI(parent) {
