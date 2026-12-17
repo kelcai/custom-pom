@@ -25,13 +25,11 @@ _RENDERER = st.components.v2.component(
 def timer(data: dict):
     """Mount the timer. The result has:
     - `.saved`: what this browser saved last time (sent once per page load)
-    - `.music`: {"action": "play" | "pause"} when the timer wants music on/off (for the Spotify app)
     - `.done`: set when a focus session finishes (for auto-checking tasks)
     """
     return _RENDERER(
         key="custom_pom_timer",
         data=data,
         on_saved_change=lambda: None,
-        on_music_change=lambda: None,
         on_done_change=lambda: None,
     )

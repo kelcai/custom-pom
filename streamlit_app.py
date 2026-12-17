@@ -9,7 +9,7 @@ import re
 
 import streamlit as st
 
-from pom import library, spotify
+from pom import library
 from pom.component import timer
 from pom.music import MusicLinkError, MusicSource, parse_music_link
 from pom.settings import (
@@ -32,19 +32,13 @@ ss.setdefault("tasks", [])
 ss.setdefault("hydrated", False)
 ss.setdefault("bell_nonce", 0)
 ss.setdefault("adding_task", False)
-ss.setdefault("spotify_tokens", None)
-
-try:
-    SPOTIFY = spotify.load_config(st.secrets)
-except Exception:  # no secrets file at all
-    SPOTIFY = None
-
 
 # ------------------------------------------------------------------ page styling
 
 PAGE_CSS = """
 <style>
 html { --cp-bg: #ba4949; }
+html, body { background: var(--cp-bg); }
 .stApp, [data-testid="stAppViewContainer"] { background: var(--cp-bg) !important; transition: background-color .6s ease; }
 /* Streamlit's own top bar sat on top of the Music / Setting buttons and swallowed clicks: hide it. */
 [data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"] { display: none !important; }
@@ -95,28 +89,6 @@ html.cp-has-bg .stApp { z-index: 1; }
 st.html(PAGE_CSS)
 
 
-# ------------------------------------------------------------------ Spotify sign-in callback
-
-def handle_spotify_callback() -> None:
-    qp = st.query_params
-    if "error" in qp and "state" in qp:
-        st.toast(f"Spotify sign-in was cancelled ({qp['error']}).", icon="⚠️")
-        st.query_params.clear()
-    elif "code" in qp and "state" in qp and SPOTIFY:
-        if spotify.check_state(SPOTIFY, qp["state"]):
-            try:
-                ss.spotify_tokens = spotify.exchange_code(SPOTIFY, qp["code"])
-                st.toast("Spotify connected. Your Spotify app will now follow the timer.", icon="✅")
-            except spotify.SpotifyError as exc:
-                st.toast(str(exc), icon="⚠️")
-        else:
-            st.toast("That Spotify sign-in link expired. Try Connect Spotify again.", icon="⚠️")
-        st.query_params.clear()
-
-
-handle_spotify_callback()
-
-
 # ------------------------------------------------------------------ helpers
 
 def set_music(url: str) -> str | None:
@@ -146,27 +118,11 @@ def hydrate(saved: dict) -> None:
     ss.settings = clean_settings(saved.get("settings"))
     ss.tasks = clean_tasks(saved.get("tasks"))
     set_music(saved.get("music_url") if isinstance(saved.get("music_url"), str) else "")
-    token = saved.get("spotify_refresh_token")
-    if isinstance(token, str) and token and not ss.spotify_tokens:
-        ss.spotify_tokens = {"refresh_token": token, "access_token": None, "expires_at": 0}
     ss.hydrated = True
 
 
 def current_task() -> dict | None:
     return next((t for t in ss.tasks if not t["done"]), None)
-
-
-def drive_spotify_app(action: str) -> None:
-    if not (SPOTIFY and ss.spotify_tokens):
-        return
-    try:
-        ss.spotify_tokens = spotify.ensure_fresh(SPOTIFY, ss.spotify_tokens)
-    except spotify.SpotifyError as exc:
-        st.toast(str(exc), icon="⚠️")
-        return
-    warning = spotify.control(ss.spotify_tokens, action)
-    if warning:
-        st.toast(warning, icon="🎧")
 
 
 def music_loaded(label: str) -> None:
@@ -326,22 +282,6 @@ def settings_dialog() -> None:
         "Desktop Notification", help="Pop-up when a session ends. Your browser asks for permission the next time you press START."
     ).toggle("Desktop Notification", s["notify"], label_visibility=hide, width="content")
 
-    section("🎧 Spotify")
-    if not SPOTIFY:
-        st.caption(
-            "Not set up yet. To have the timer pause and resume your own Spotify app, add your Spotify "
-            "developer keys to this app's secrets (steps in the README)."
-        )
-    elif ss.spotify_tokens:
-        st.success("Spotify connected. Your Spotify app pauses on breaks and resumes when you focus.", icon="✅")
-        if st.button("Disconnect Spotify"):
-            ss.spotify_tokens = None
-            ss.settings = clean_settings(s)
-            st.rerun()
-    else:
-        st.link_button("Connect Spotify", spotify.authorize_url(SPOTIFY), type="primary")
-        st.caption("Opens Spotify in a new tab. After you agree, custom-pom opens there connected; keep using that tab.")
-
     ss.settings = clean_settings(s)
     st.divider()
     if st.button("OK", type="primary", width="stretch"):
@@ -349,7 +289,7 @@ def settings_dialog() -> None:
 
 
 if label := ss.pop("music_toast", None):
-    st.toast(f"Loaded {label}. It plays when you press START, or tap Preview.", icon="🎵")
+    st.toast(f"Loaded {label}. It plays when you press START, or tap ▶ to listen now.", icon="🎵")
 
 
 # ------------------------------------------------------------------ header
@@ -372,7 +312,6 @@ prefs = {
     "settings": ss.settings,
     "music_url": ss.music_url,
     "tasks": ss.tasks,
-    "spotify_refresh_token": (ss.spotify_tokens or {}).get("refresh_token"),
 }
 result = timer(
     {
@@ -388,9 +327,6 @@ result = timer(
 if not ss.hydrated and isinstance(result.saved, dict):
     hydrate(result.saved)
     st.rerun()
-
-if isinstance(result.music, dict) and result.music.get("action") in ("play", "pause"):
-    drive_spotify_app(result.music["action"])
 
 if result.done and ss.settings["auto_check_tasks"] and task_now:
     task_now["done"] = True

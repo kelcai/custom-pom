@@ -85,26 +85,73 @@ html.cp-has-bg .cp-card { background: rgba(0, 0, 0, 0.28); backdrop-filter: blur
 .cp-np {
   max-width: 480px;
   margin: 10px auto 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: rgba(0, 0, 0, 0.15);
+  background: rgba(0, 0, 0, 0.18);
   border-radius: 6px;
-  padding: 6px 8px 6px 12px;
+  padding: 8px 10px 6px 12px;
   font-size: 14px;
 }
+.cp-np-top { display: flex; align-items: center; gap: 6px; }
 .cp-np-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cp-np-btn {
+.cp-np-ctl {
+  flex: none;
+  width: 32px;
+  height: 28px;
   background: rgba(255, 255, 255, 0.2);
   border: none;
   border-radius: 4px;
   color: #fff;
   font: inherit;
   font-size: 13px;
-  padding: 5px 10px;
   cursor: pointer;
 }
-.cp-np-btn:hover { background: rgba(255, 255, 255, 0.3); }
+.cp-np-ctl:hover { background: rgba(255, 255, 255, 0.32); }
+.cp-np-seek { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0.9; }
+.cp-np-seek.cp-np-disabled { opacity: 0.4; pointer-events: none; }
+.cp-np-range {
+  flex: 1;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #fff var(--cp-fill, 0%), rgba(255, 255, 255, 0.3) var(--cp-fill, 0%));
+  outline: none;
+  cursor: pointer;
+}
+.cp-np-range::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+.cp-np-range::-moz-range-thumb { width: 12px; height: 12px; border: none; border-radius: 50%; background: #fff; }
+
+/* ---- bottom-left hide/show button (on <body>, outside Streamlit) ---- */
+.cp-corner { position: fixed; left: 16px; bottom: 16px; z-index: 999995; display: flex; align-items: center; gap: 10px; }
+.cp-corner-btn {
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+.cp-corner-btn:hover { background: rgba(0, 0, 0, 0.5); }
+.cp-corner-btn svg { width: 20px; height: 20px; }
+.cp-corner-btn .cp-eye-off { display: none; }
+html.cp-ui-hidden .cp-corner-btn .cp-eye { display: none; }
+html.cp-ui-hidden .cp-corner-btn .cp-eye-off { display: block; }
+.cp-corner-time {
+  color: #fff;
+  font-family: "Arial Rounded MT Bold", "Nunito", system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+/* hiding the timer: fade the whole Streamlit page out, keep the video and this button */
+.stApp { transition: opacity 0.35s ease; }
+html.cp-ui-hidden .stApp { opacity: 0; pointer-events: none; }
+html.cp-ui-hidden .cp-visual-tint { opacity: 0 !important; }
 
 .cp-note {
   max-width: 480px;

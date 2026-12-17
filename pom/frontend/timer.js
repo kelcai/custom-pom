@@ -25,6 +25,8 @@ const S = (window.__customPom ||= {
   tick: null,
   audioCtx: null,
   reminded: false,
+  barTick: 0,
+  scrubbing: false,
   pip: null,
 });
 
@@ -208,6 +210,7 @@ const music = {
   ytReady: false,
   sp: null,
   spStarted: false,
+  spState: { position: 0, duration: 0, paused: true, playing: false },
   audio: null,
 
   set(src) {
@@ -229,6 +232,7 @@ const music = {
     if (this.audio) { this.audio.pause(); this.audio.src = ""; }
     this.yt = this.sp = this.audio = null;
     this.ytReady = this.spStarted = false;
+    this.spState = { position: 0, duration: 0, paused: true, playing: false };
     this.kind = this.key = null;
     const frame = visual().querySelector(".cp-visual-frame");
     frame.innerHTML = "";
@@ -268,6 +272,18 @@ const music = {
             if (src.playlist_id) this.yt.setLoop(true);
             if (S.musicWanted || S.previewing) this.play();
           },
+          onStateChange: (e) => {
+            // Loop: when the song (or the whole playlist) ends, start again.
+            if (e.data !== 0 || !(S.musicWanted || S.previewing)) return;
+            const list = this.yt.getPlaylist?.();
+            if (list && list.length) {
+              const i = this.yt.getPlaylistIndex();
+              if (i >= list.length - 1) this.yt.playVideoAt(0);
+            } else {
+              this.yt.seekTo(0, true);
+              this.yt.playVideo();
+            }
+          },
           onError: (e) => {
             const why = { 2: "the link looks wrong", 5: "it can't play in a web page", 100: "it was removed or is private", 101: "its owner doesn't allow it to play on other sites", 150: "its owner doesn't allow it to play on other sites", 153: "YouTube refused the embed" }[e.data] || `error ${e.data}`;
             showNote(`That YouTube video can't play here: ${why}. Try a different video.`);
@@ -297,6 +313,17 @@ const music = {
       api.createController(holder, { uri: src.spotify_uri, width: "100%", height: 152 }, (controller) => {
         if (this.key !== key) { controller.destroy(); return; }
         this.sp = controller;
+        controller.addListener("playback_update", (e) => {
+          const { isPaused, position, duration } = e.data;
+          const st = this.spState;
+          const ended = st.playing && isPaused && duration > 0 && (position === 0 || position >= duration - 1500);
+          this.spState = { position: position / 1000, duration: duration / 1000, paused: isPaused, playing: !isPaused };
+          // Loop: the embed stops at the end of a song or playlist, so start it again.
+          if (ended && (S.musicWanted || S.previewing)) {
+            controller.seek(0);
+            controller.resume();
+          }
+        });
         if (S.musicWanted || S.previewing) this.play();
       });
     };
@@ -340,6 +367,62 @@ const music = {
     if (this.sp && this.spStarted) this.sp.pause();
     if (this.audio) this.audio.pause();
   },
+
+  isPlaying() {
+    if (this.yt && this.ytReady) return [1, 3].includes(this.yt.getPlayerState());
+    if (this.sp) return this.spState.playing;
+    if (this.audio) return !this.audio.paused;
+    return false;
+  },
+
+  // position / length in seconds, for the scrub bar
+  position() {
+    if (this.yt && this.ytReady) return this.yt.getCurrentTime() || 0;
+    if (this.sp) return this.spState.position;
+    if (this.audio) return this.audio.currentTime || 0;
+    return 0;
+  },
+
+  duration() {
+    if (this.yt && this.ytReady) return this.yt.getDuration() || 0;
+    if (this.sp) return this.spState.duration;
+    if (this.audio && isFinite(this.audio.duration)) return this.audio.duration;
+    return 0;
+  },
+
+  seek(sec) {
+    if (this.yt && this.ytReady) this.yt.seekTo(sec, true);
+    if (this.sp) this.sp.seek(sec);
+    if (this.audio) this.audio.currentTime = sec;
+  },
+
+  isPlaylist() {
+    return !!(this.yt && this.ytReady && (this.yt.getPlaylist?.() || []).length > 1);
+  },
+
+  next() {
+    if (!this.isPlaylist()) return;
+    const list = this.yt.getPlaylist();
+    if (this.yt.getPlaylistIndex() >= list.length - 1) this.yt.playVideoAt(0);
+    else this.yt.nextVideo();
+  },
+
+  prev() {
+    if (!this.isPlaylist()) return;
+    if (this.yt.getCurrentTime() > 5 || this.yt.getPlaylistIndex() === 0) this.yt.seekTo(0, true);
+    else this.yt.previousVideo();
+  },
+
+  title(fallback) {
+    if (this.yt && this.ytReady) {
+      const t = this.yt.getVideoData?.().title;
+      if (t) {
+        if (!this.isPlaylist()) return t;
+        return `${t}  (${this.yt.getPlaylistIndex() + 1}/${this.yt.getPlaylist().length})`;
+      }
+    }
+    return fallback;
+  },
 };
 
 // Music should play while the timer runs a focus session (and during breaks if the
@@ -355,7 +438,6 @@ function syncMusic() {
   S.musicWanted = want;
   if (want) music.play();
   else music.pause();
-  S.sendEvent?.("music", { action: want ? "play" : "pause", at: Date.now() });
 }
 
 // ---------------------------------------------------------------- the visual (YouTube) layer
@@ -435,6 +517,7 @@ function finish({ skipped = false } = {}) {
 }
 
 function tick() {
+  if (S.data?.music && ++S.barTick % 2 === 0) updateMusicBar();
   if (!S.running) return;
   const left = Math.max(0, Math.ceil((S.endAt - Date.now()) / 1000));
   if (left !== S.remaining) {
@@ -447,6 +530,74 @@ function tick() {
     ringReminder();
   }
   if (left <= 0) finish();
+}
+
+// ---------------------------------------------------------------- music bar (scrub, play/pause, next/prev)
+
+function clock(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = String(sec % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+function updateMusicBar() {
+  const ui = S.ui;
+  const src = S.data?.music;
+  if (!ui || !src) return;
+  ui.npLabel.textContent = music.title(src.label);
+  ui.npBtn.textContent = music.isPlaying() ? "❚❚" : "▶";
+  const playlist = music.isPlaylist();
+  ui.npPrev.classList.toggle("cp-hidden", !playlist);
+  ui.npNext.classList.toggle("cp-hidden", !playlist);
+  const dur = music.duration();
+  ui.npSeek.classList.toggle("cp-np-disabled", !(dur > 0));
+  ui.npRange.max = String(Math.floor(dur));
+  ui.npDur.textContent = clock(dur);
+  if (!S.scrubbing) {
+    const pos = music.position();
+    ui.npRange.value = String(Math.floor(pos));
+    ui.npPos.textContent = clock(pos);
+  }
+  ui.npRange.style.setProperty("--cp-fill", dur > 0 ? `${(100 * +ui.npRange.value) / dur}%` : "0%");
+}
+
+// ---------------------------------------------------------------- hide / show the timer (bottom-left button)
+
+function corner() {
+  let c = document.getElementById("cp-corner");
+  if (!c) {
+    c = document.createElement("div");
+    c.id = "cp-corner";
+    c.className = "cp-corner";
+    c.innerHTML = `
+      <button type="button" class="cp-corner-btn" title="Hide or show the timer (H)" aria-label="Hide or show the timer">
+        <svg class="cp-eye" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 5C7 5 2.7 8.1 1 12.5 2.7 16.9 7 20 12 20s9.3-3.1 11-7.5C21.3 8.1 17 5 12 5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>
+        <svg class="cp-eye-off" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 7a5 5 0 0 1 5 5c0 .6-.1 1.3-.4 1.8l2.9 2.9c1.5-1.3 2.7-2.9 3.5-4.7C21.3 7.6 17 4.5 12 4.5c-1.4 0-2.7.2-4 .7l2.2 2.2c.5-.3 1.1-.4 1.8-.4zM2 4.3l2.3 2.3.5.5A11.8 11.8 0 0 0 1 12c1.7 4.4 6 7.5 11 7.5 1.5 0 3-.3 4.4-.8l.4.4 2.9 2.9 1.3-1.3L3.3 3 2 4.3zm5.5 5.5 1.6 1.6c-.1.2-.1.4-.1.6a3 3 0 0 0 3 3c.2 0 .4 0 .6-.1l1.6 1.6c-.7.3-1.4.5-2.2.5a5 5 0 0 1-5-5c0-.8.2-1.5.5-2.2zm4.3-.8 3.2 3.2V12a3 3 0 0 0-3-3h-.2z"/></svg>
+      </button>
+      <span class="cp-corner-time"></span>`;
+    document.body.appendChild(c);
+    c.querySelector("button").onclick = toggleUI;
+    document.addEventListener("keydown", (e) => {
+      const tag = (e.target.tagName || "").toLowerCase();
+      if (e.key.toLowerCase() === "h" && !e.metaKey && !e.ctrlKey && !e.altKey && !["input", "textarea", "select"].includes(tag) && !e.target.isContentEditable) {
+        toggleUI();
+      }
+    });
+  }
+  return c;
+}
+
+function toggleUI() {
+  document.documentElement.classList.toggle("cp-ui-hidden");
+  renderCorner();
+}
+
+function renderCorner() {
+  const c = corner();
+  const hidden = document.documentElement.classList.contains("cp-ui-hidden");
+  c.querySelector(".cp-corner-time").textContent = hidden ? fmt(S.remaining) : "";
 }
 
 // ---------------------------------------------------------------- small window (Document Picture-in-Picture)
@@ -519,9 +670,18 @@ const ROOT_HTML = `
     <div class="cp-finish"></div>
   </div>
   <div class="cp-np cp-hidden">
-    <span class="cp-np-icon">♪</span>
-    <span class="cp-np-label"></span>
-    <button type="button" class="cp-np-btn">▶ Preview</button>
+    <div class="cp-np-top">
+      <span class="cp-np-icon">♪</span>
+      <span class="cp-np-label"></span>
+      <button type="button" class="cp-np-ctl cp-np-prev" title="Previous song" aria-label="Previous song">⏮</button>
+      <button type="button" class="cp-np-ctl cp-np-btn" title="Play / pause music" aria-label="Play or pause music">▶</button>
+      <button type="button" class="cp-np-ctl cp-np-next" title="Next song" aria-label="Next song">⏭</button>
+    </div>
+    <div class="cp-np-seek">
+      <span class="cp-np-pos">0:00</span>
+      <input type="range" class="cp-np-range" min="0" max="0" step="1" value="0" aria-label="Song position" />
+      <span class="cp-np-dur">0:00</span>
+    </div>
   </div>
   <div class="cp-note cp-hidden"></div>
   <div class="cp-spotify cp-hidden"></div>
@@ -556,6 +716,12 @@ function buildUI(parent) {
     np: root.querySelector(".cp-np"),
     npLabel: root.querySelector(".cp-np-label"),
     npBtn: root.querySelector(".cp-np-btn"),
+    npPrev: root.querySelector(".cp-np-prev"),
+    npNext: root.querySelector(".cp-np-next"),
+    npRange: root.querySelector(".cp-np-range"),
+    npPos: root.querySelector(".cp-np-pos"),
+    npDur: root.querySelector(".cp-np-dur"),
+    npSeek: root.querySelector(".cp-np-seek"),
     finish: root.querySelector(".cp-finish"),
     pip: root.querySelector(".cp-pip"),
     spotify: root.querySelector(".cp-spotify"),
@@ -568,16 +734,25 @@ function buildUI(parent) {
   ui.skip.onclick = () => finish({ skipped: true });
   ui.pip.onclick = openSmallWindow;
   ui.npBtn.onclick = () => {
-    // Try the music without starting the timer.
     audioCtx();
-    if (S.previewing) {
+    if (music.isPlaying()) {
       S.previewing = false;
       music.pause();
     } else {
-      S.previewing = true;
+      if (!S.running) S.previewing = true; // try the music without starting the timer
       music.play();
     }
-    render();
+    setTimeout(updateMusicBar, 300);
+  };
+  ui.npPrev.onclick = () => music.prev();
+  ui.npNext.onclick = () => music.next();
+  ui.npRange.oninput = () => {
+    S.scrubbing = true;
+    ui.npPos.textContent = clock(+ui.npRange.value);
+  };
+  ui.npRange.onchange = () => {
+    music.seek(+ui.npRange.value);
+    S.scrubbing = false;
   };
   ui.tabs.forEach((tab) => {
     tab.onclick = () => {
@@ -608,11 +783,7 @@ function render() {
   ui.message.textContent = S.mode === "focus" && task ? task : m.message;
   const src = S.data?.music;
   ui.np.classList.toggle("cp-hidden", !src);
-  if (src) {
-    ui.npLabel.textContent = src.label;
-    ui.npBtn.classList.toggle("cp-hidden", S.running);
-    ui.npBtn.textContent = S.previewing ? "❚❚ Stop preview" : "▶ Preview";
-  }
+  if (src) updateMusicBar();
   const st = S.settings;
   const color = S.running && st.dark_when_running ? "#262626" : st[m.colorKey];
   document.documentElement.style.setProperty("--cp-bg", color);
@@ -623,6 +794,7 @@ function render() {
   } else ui.finish.textContent = "";
   focusSound.update();
   renderSmallWindow(color);
+  renderCorner();
   document.title = `${fmt(S.remaining)} - ${S.mode === "focus" ? "Time to focus!" : "Time for a break!"}`;
 }
 
