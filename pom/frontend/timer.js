@@ -253,7 +253,8 @@ const music = {
     const holder = document.createElement("div");
     v.querySelector(".cp-visual-frame").appendChild(holder);
     const key = this.key;
-    const vars = { autoplay: 0, controls: 1, rel: 0, playsinline: 1, modestbranding: 1 };
+    const cc = !!S.settings?.youtube_captions;
+    const vars = { autoplay: 0, controls: 1, rel: 0, playsinline: 1, modestbranding: 1, cc_load_policy: cc ? 1 : 0, iv_load_policy: 3 };
     if (src.start) vars.start = src.start;
     if (src.playlist_id) {
       vars.listType = "playlist";
@@ -273,6 +274,7 @@ const music = {
           onReady: () => {
             this.ytReady = true;
             this.volume();
+            this.captions();
             if (src.playlist_id) {
               this.yt.setLoop(true);
               if (this.shuffle) this.yt.setShuffle(true);
@@ -280,6 +282,9 @@ const music = {
             if (S.musicWanted || S.previewing) this.play();
           },
           onStateChange: (e) => {
+            // YouTube can switch captions back on (from your YouTube account's setting) each new video.
+            if (e.data === 1 && !S.settings?.youtube_captions && !this.ccCleared) { this.ccCleared = true; this.captions(); }
+            if (e.data === -1 || e.data === 0) this.ccCleared = false;
             // Loop: when the song (or the whole playlist) ends, start again.
             if (e.data !== 0 || !(S.musicWanted || S.previewing)) return;
             const list = this.yt.getPlaylist?.();
@@ -416,6 +421,20 @@ const music = {
       }
     }
     if (this.audio) this.audio.play().catch(() => showNote("Press START again to allow music to play."));
+  },
+
+  // Turn YouTube captions on or off (Setting → YouTube Captions).
+  captions() {
+    if (!(this.yt && this.ytReady)) return;
+    try {
+      if (S.settings?.youtube_captions) {
+        this.yt.loadModule("captions");
+        this.yt.setOption("captions", "reload", true);
+      } else {
+        this.yt.unloadModule("captions");
+        this.yt.unloadModule("cc"); // older name of the same module
+      }
+    } catch (e) {}
   },
 
   pause() {
@@ -965,6 +984,7 @@ function applySettings(next) {
     S.remaining = lengthOf(S.mode);
   }
   if (prev && prev.music_volume !== next.music_volume) music.volume();
+  if (prev && prev.youtube_captions !== next.youtube_captions) music.captions();
   if (prev && prev.pause_music_on_break !== next.pause_music_on_break) syncMusic("settings");
 }
 

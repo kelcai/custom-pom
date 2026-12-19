@@ -387,6 +387,9 @@ def settings_body() -> None:
     s["video_background"] = row(
         "YouTube Video Background", help="Off shows the video as a small player in the corner instead."
     ).toggle("YouTube Video Background", s["video_background"], label_visibility=hide, width="content")
+    s["youtube_captions"] = row(
+        "YouTube Captions", help="Show closed captions (subtitles) on YouTube videos."
+    ).toggle("YouTube Captions", s["youtube_captions"], label_visibility=hide, width="content")
     row("Small Window").caption("Use the ⧉ button on the timer card (Chrome or Edge).")
 
     section("🔔 Notification")

@@ -26,6 +26,7 @@ BOOL_SETTINGS: dict[str, bool] = {
     "check_to_bottom": True,
     "pause_music_on_break": True,
     "video_background": True,
+    "youtube_captions": False,
     "dark_when_running": False,
     "notify": False,
     "album_art_background": True,
