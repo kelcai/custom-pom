@@ -10,7 +10,9 @@ import re
 
 import streamlit as st
 
-from pom import history, library, spotify
+import time
+
+from pom import history, library, spotify, stats
 from pom.component import album_art, player, timer
 from pom.music import MusicLinkError, MusicSource, parse_music_link
 from pom.settings import (
@@ -34,6 +36,7 @@ ss.setdefault("hydrated", False)
 ss.setdefault("bell_nonce", 0)
 ss.setdefault("adding_task", False)
 ss.setdefault("spotify_tokens", None)
+ss.setdefault("sessions", [])  # finished focus sessions, for the Stats tab
 ss.setdefault("yt_history", [])  # YouTube links you've played (newest first)
 
 try:
@@ -183,6 +186,7 @@ def hydrate(saved: dict) -> None:
     if isinstance(token, str) and token and not ss.spotify_tokens:
         ss.spotify_tokens = {"refresh_token": token, "access_token": None, "expires_at": 0}
     ss.yt_history = history.merge(ss.yt_history, saved.get("yt_history"))
+    ss.sessions = stats.merge(ss.sessions, saved.get("sessions"))
     ss.hydrated = True
 
 
@@ -316,8 +320,7 @@ def section(title: str) -> None:
     st.markdown(f'<div class="cp-sec">{title}</div>', unsafe_allow_html=True)
 
 
-@st.dialog("Setting", on_dismiss="rerun")
-def settings_dialog() -> None:
+def settings_body() -> None:
     s = dict(ss.settings)
     hide = "collapsed"
 
@@ -414,6 +417,141 @@ def settings_dialog() -> None:
         st.rerun()
 
 
+# ------------------------------------------------------------------ study stats
+
+def load_sessions() -> None:
+    """Once per visit: pull the saved sessions from GitHub."""
+    if not GITHUB or ss.get("sessions_synced"):
+        return
+    ss.sessions_synced = True
+    try:
+        remote, _ = history.fetch_json(GITHUB, stats.PATH)
+        ss.sessions = stats.merge(remote or [], ss.sessions)
+    except Exception as exc:
+        ss.sessions_error = f"Couldn't read your saved stats from GitHub ({exc.__class__.__name__})."
+
+
+def save_sessions(message: str) -> None:
+    """Write the sessions to GitHub (if set up), merging with what's there."""
+    if not GITHUB:
+        return
+    for _ in range(2):  # retry once if the file changed meanwhile
+        try:
+            remote, sha = history.fetch_json(GITHUB, stats.PATH)
+            ss.sessions = stats.merge(remote or [], ss.sessions)
+            history.save_json(GITHUB, stats.PATH, ss.sessions, sha, message)
+            return
+        except Exception as exc:
+            err = exc
+    st.toast(f"Couldn't save stats to GitHub ({err.__class__.__name__}); kept in this browser.", icon="⚠️")
+
+
+def record_session(evt: dict) -> None:
+    if not isinstance(evt, dict) or evt.get("at") == ss.get("last_done_at"):
+        return
+    ss.last_done_at = evt.get("at")
+    try:
+        rec = stats.new_session(evt.get("start"), evt.get("at") or time.time() * 1000, evt.get("tz") or 0,
+                                evt.get("minutes") or ss.settings["focus_min"], evt.get("task"))
+    except (TypeError, ValueError):
+        return
+    ss.sessions = stats.merge(ss.sessions, [rec])
+    ss.rate_pending = rec["id"]
+    save_sessions(f"Study session: {rec['task'] or 'no task'}")
+
+
+def skip_rating() -> None:
+    ss.rate_pending = None
+
+
+@st.dialog("How well did you study?", on_dismiss=skip_rating)
+def rating_dialog(session_id: str) -> None:
+    rec = next((x for x in ss.sessions if x["id"] == session_id), None)
+    if not rec:
+        ss.rate_pending = None
+        st.rerun()
+    task = rec["task"] or "no task"
+    st.markdown(f"**{html.escape(task)}** · {rec['minutes']:g} min focus")
+    st.caption("Rate this session while your break runs. It goes into Setting → Stats.")
+    stars = st.feedback("stars", key=f"rate_{session_id}")
+    c1, c2 = st.columns(2)
+    if c1.button("Save", type="primary", width="stretch", disabled=stars is None):
+        ss.sessions = stats.set_rating(ss.sessions, session_id, stars + 1)
+        ss.rate_pending = None
+        save_sessions(f"Rate session {stars + 1}/5")
+        st.rerun()
+    if c2.button("Skip", width="stretch"):
+        ss.rate_pending = None
+        st.rerun()
+
+
+RANGES = {"Today": 1, "7 days": 7, "30 days": 30, "All time": None}
+
+
+def fmt_minutes(m: float) -> str:
+    h, mm = divmod(int(round(m)), 60)
+    return f"{h}h {mm}m" if h else f"{mm}m"
+
+
+def stats_body() -> None:
+    load_sessions()
+    if ss.get("sessions_error"):
+        st.caption(f"⚠️ {ss.sessions_error}")
+    if not ss.sessions:
+        st.info("No sessions yet. Each focus session you finish shows up here, with the task you were on and your 1–5 star rating.")
+        return
+    pick = st.segmented_control("Range", list(RANGES), default="7 days", key="stats_range", label_visibility="collapsed")
+    days = RANGES.get(pick or "7 days")
+    now_ms = time.time() * 1000
+    shown = stats.in_range(ss.sessions, days, now_ms)
+    summ = stats.summary(shown)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Sessions", summ["sessions"])
+    c2.metric("Focus time", fmt_minutes(summ["minutes"]))
+    c3.metric("Avg length", fmt_minutes(summ["avg_minutes"]))
+    c4.metric("Avg rating", f"{summ['avg_rating']:.1f} ★" if summ["avg_rating"] else "–")
+    if not shown:
+        st.caption("No sessions in this range.")
+        return
+
+    hours = stats.by_hour(shown)
+    best = max(range(24), key=lambda h: hours[h])
+    st.markdown(f'<div class="cp-lbl">Time of day · most often {stats.part_of_day(best).lower()} ({best:02d}:00)</div>',
+                unsafe_allow_html=True)
+    st.bar_chart({"Sessions": hours}, x_label="Hour of day", y_label="Sessions", height=180, color="#ba4949")
+
+    span = days or max(1, min(60, (int(now_ms) - shown[0]["start"]) // 86400000 + 1))
+    if span > 1:
+        st.markdown('<div class="cp-lbl">Focus minutes per day</div>', unsafe_allow_html=True)
+        per_day = stats.by_day(shown, span, now_ms)
+        st.bar_chart({"Day": [d[5:] for d, _ in per_day], "Minutes": [round(m) for _, m in per_day]},
+                     x="Day", y="Minutes", height=180, color="#ba4949")
+
+    st.markdown('<div class="cp-lbl">By task</div>', unsafe_allow_html=True)
+    st.dataframe(stats.by_task(shown), hide_index=True, width="stretch",
+                 column_config={"Avg rating": st.column_config.NumberColumn(format="%.1f ★")})
+
+    st.markdown('<div class="cp-lbl">Recent sessions</div>', unsafe_allow_html=True)
+    recent = [{
+        "When": stats.local_start(x).strftime("%a %b %d, %I:%M %p"),
+        "Task": x["task"] or "(no task)",
+        "Minutes": round(x["minutes"]),
+        "Rating": "★" * x["rating"] if x["rating"] else "–",
+    } for x in reversed(shown[-50:])]
+    st.dataframe(recent, hide_index=True, width="stretch")
+    st.caption("Saved in your GitHub repo (data/sessions.json)." if GITHUB
+               else "Saved in this browser. Add a GitHub token to Secrets to keep stats in your repo.")
+
+
+@st.dialog("Setting", on_dismiss="rerun", width="medium")
+def settings_dialog() -> None:
+    tab_settings, tab_stats = st.tabs(["⚙️ Setting", "📊 Stats"])
+    with tab_settings:
+        settings_body()
+    with tab_stats:
+        stats_body()
+
+
 # ------------------------------------------------------------------ header (above the timer)
 
 LEFT, MID, RIGHT = [1, 1.35, 1]
@@ -433,6 +571,7 @@ prefs = {
     "settings": ss.settings,
     "music_url": ss.music_url,
     "yt_history": ss.yt_history[:200],
+    "sessions": ss.sessions[-1500:],
     "tasks": ss.tasks,
     "spotify_refresh_token": (ss.spotify_tokens or {}).get("refresh_token"),
 }
@@ -562,6 +701,9 @@ def current_song_box() -> None:
             "uris": uris,
         })
 
+
+if result.done:
+    record_session(result.done)
 
 if result.done and ss.settings["auto_check_tasks"] and task_now:
     task_now["done"] = True
@@ -714,3 +856,7 @@ with right, st.container(key="panel_tasks"):
 
 if label := ss.pop("music_toast", None):
     st.toast(f"Loaded {label}. It plays when you press START, or tap ▶ to listen now.", icon="🎵")
+
+# After each focus session: ask for a 1-5 star rating while the break runs.
+if ss.get("rate_pending"):
+    rating_dialog(ss.rate_pending)

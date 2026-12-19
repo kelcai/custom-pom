@@ -666,6 +666,7 @@ function start() {
   if (S.settings.notify && "Notification" in window && Notification.permission === "default") {
     Notification.requestPermission();
   }
+  if (S.mode === "focus" && (S.fresh || !S.focusStartedAt)) S.focusStartedAt = Date.now(); // for the stats
   S.running = true;
   S.fresh = false;
   S.endAt = Date.now() + S.remaining * 1000;
@@ -682,6 +683,15 @@ function pause() {
 function finish({ skipped = false } = {}) {
   if (!skipped) ringAlarm();
   const wasFocus = S.mode === "focus";
+  // For the stats: when this focus session started, how long it was, and the task.
+  const session = wasFocus && !skipped ? {
+    at: Date.now(),
+    start: S.focusStartedAt || null,
+    minutes: lengthOf("focus") / 60,
+    tz: -new Date().getTimezoneOffset(),
+    task: S.data?.current_task || null,
+  } : null;
+  S.focusStartedAt = null;
   let next;
   let auto;
   if (S.mode === "focus") {
@@ -697,9 +707,10 @@ function finish({ skipped = false } = {}) {
     S.running = true;
     S.fresh = false;
     S.endAt = Date.now() + S.remaining * 1000;
+    if (next === "focus") S.focusStartedAt = Date.now();
   }
   syncMusic(skipped ? "skip" : "finished");
-  if (wasFocus && !skipped) S.sendEvent?.("done", { at: Date.now() });
+  if (session) S.sendEvent?.("done", session);
   if (!skipped) notify(wasFocus ? "Focus session done. Time for a break!" : "Break's over. Time to focus!");
   render();
 }

@@ -48,6 +48,14 @@ streamlit run streamlit_app.py
 
 The app goes to sleep after a while with no visitors; opening it wakes it in a few seconds.
 
+## Study stats
+
+Each finished focus session is logged with its length, start time and the task you were on (the
+top task in your list). When the break starts, a pop-up asks you to rate the session 1–5 stars.
+**⚙️ Setting → 📊 Stats** shows sessions, focus time, average length and rating, time of day,
+minutes per day, and a per-task table. With the GitHub token below, it's kept in
+`data/sessions.json`; otherwise in your browser.
+
 ## Saved YouTube links
 
 Every YouTube link you play from the link box is saved and listed under **🎵 Music** (newest first,

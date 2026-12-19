@@ -99,34 +99,41 @@ def _headers(cfg: GitHubConfig) -> dict:
             "X-GitHub-Api-Version": "2022-11-28"}
 
 
-def fetch(cfg: GitHubConfig) -> tuple[list[dict], str | None]:
-    """The saved list and the file's sha (None if the file doesn't exist yet)."""
-    r = requests.get(f"{API}/repos/{cfg.repo}/contents/{PATH}", params={"ref": cfg.branch},
+def fetch_json(cfg: GitHubConfig, path: str):
+    """A JSON file from the repo and its sha (None, None if it doesn't exist yet)."""
+    r = requests.get(f"{API}/repos/{cfg.repo}/contents/{path}", params={"ref": cfg.branch},
                      headers=_headers(cfg), timeout=10)
     if r.status_code == 404:
-        return [], None
+        return None, None
     r.raise_for_status()
     body = r.json()
     try:
-        data = json.loads(base64.b64decode(body.get("content") or "").decode("utf-8") or "[]")
+        data = json.loads(base64.b64decode(body.get("content") or "").decode("utf-8") or "null")
     except ValueError:
-        data = []
-    return clean(data), body.get("sha")
+        data = None
+    return data, body.get("sha")
+
+
+def save_json(cfg: GitHubConfig, path: str, data, sha: str | None, message: str) -> str | None:
+    """Write a JSON file to the repo. Returns the new sha."""
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    payload = {"message": message, "content": base64.b64encode(text.encode("utf-8")).decode("ascii"),
+               "branch": cfg.branch}
+    if sha:
+        payload["sha"] = sha
+    r = requests.put(f"{API}/repos/{cfg.repo}/contents/{path}", json=payload, headers=_headers(cfg), timeout=10)
+    r.raise_for_status()
+    return (r.json().get("content") or {}).get("sha")
+
+
+def fetch(cfg: GitHubConfig) -> tuple[list[dict], str | None]:
+    """The saved YouTube list and the file's sha."""
+    data, sha = fetch_json(cfg, PATH)
+    return clean(data or []), sha
 
 
 def save(cfg: GitHubConfig, entries: list[dict], sha: str | None, title: str) -> str | None:
-    """Write the list to GitHub. Returns the new sha."""
-    text = json.dumps(clean(entries), indent=2, ensure_ascii=False) + "\n"
-    payload = {
-        "message": f"YouTube links: {title[:60]}",
-        "content": base64.b64encode(text.encode("utf-8")).decode("ascii"),
-        "branch": cfg.branch,
-    }
-    if sha:
-        payload["sha"] = sha
-    r = requests.put(f"{API}/repos/{cfg.repo}/contents/{PATH}", json=payload, headers=_headers(cfg), timeout=10)
-    r.raise_for_status()
-    return (r.json().get("content") or {}).get("sha")
+    return save_json(cfg, PATH, clean(entries), sha, f"YouTube links: {title[:60]}")
 
 
 def record(cfg: GitHubConfig | None, local: list[dict], url: str) -> tuple[list[dict], str | None]:
