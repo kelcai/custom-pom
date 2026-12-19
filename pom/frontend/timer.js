@@ -78,53 +78,83 @@ function tone(ctx, out, { at, freq, type = "sine", attack = 0.005, decay = 0.5, 
   osc.stop(at + decay + 0.05);
 }
 
-// Each alarm plays once starting at `at` and returns how long it lasts (seconds).
-const ALARMS = {
-  bell(ctx, out, at) {
-    for (let i = 0; i < 3; i++) {
-      const t = at + i * 0.9;
-      [[1, 1, 2.8], [2, 0.45, 1.8], [2.76, 0.35, 1.4], [5.4, 0.18, 0.9], [8.93, 0.08, 0.6]].forEach(([r, amp, d]) =>
-        tone(ctx, out, { at: t, freq: 880 * r, amp: amp * 0.5, attack: 0.008, decay: d })
-      );
-    }
-    return 3.2;
-  },
-  kitchen(ctx, out, at) {
-    // a mechanical timer's rapid ringing
-    for (let i = 0; i < 28; i++) tone(ctx, out, { at: at + i * 0.07, freq: 2300, type: "triangle", amp: 0.35, decay: 0.06 });
-    return 2.2;
-  },
-  digital(ctx, out, at) {
-    for (let r = 0; r < 3; r++)
-      for (let i = 0; i < 4; i++)
-        tone(ctx, out, { at: at + r * 0.9 + i * 0.12, freq: 1000, type: "square", amp: 0.18, attack: 0.002, decay: 0.08 });
-    return 2.8;
-  },
-  wood(ctx, out, at) {
-    for (let i = 0; i < 3; i++) {
-      tone(ctx, out, { at: at + i * 0.35, freq: 520, amp: 0.8, attack: 0.002, decay: 0.12, glideTo: 380 });
-      tone(ctx, out, { at: at + i * 0.35, freq: 1380, amp: 0.25, attack: 0.002, decay: 0.05 });
-    }
-    return 1.3;
-  },
-  bird(ctx, out, at) {
-    for (let i = 0; i < 6; i++) {
-      const t = at + i * 0.22 + (i >= 3 ? 0.4 : 0);
-      tone(ctx, out, { at: t, freq: 2600, amp: 0.35, attack: 0.01, decay: 0.12, glideTo: 4200 });
-    }
-    return 2.0;
-  },
+// Alarm sounds are YouTube clips, played in a hidden YouTube player.
+// To add one: an entry here (video id, where the sound starts, and how many seconds to play)
+// and a label in ALARM_LABELS in pom/settings.py.
+const YT_ALARMS = {
+  minecraft_levelup: { video: "u-LZWxCYcKM", start: 0, seconds: 4 },
 };
 
-function playAlarm(name, volume, repeat) {
+const alarmPlayers = {}; // name -> { player, ready }
+
+function alarmPlayer(name) {
+  const def = YT_ALARMS[name] || YT_ALARMS.minecraft_levelup;
+  if (alarmPlayers[name]) return alarmPlayers[name];
+  const rec = (alarmPlayers[name] = { player: null, ready: false, def });
+  let box = document.getElementById("cp-alarm-players");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "cp-alarm-players";
+    // Off-screen (YouTube won't play in a hidden or tiny frame).
+    box.style.cssText = "position:fixed;left:-10000px;top:0;width:200px;height:200px;pointer-events:none;opacity:0;";
+    document.body.appendChild(box);
+  }
+  const holder = document.createElement("div");
+  box.appendChild(holder);
+  const build = () => {
+    rec.player = new YT.Player(holder, {
+      width: 200,
+      height: 200,
+      videoId: def.video,
+      playerVars: { autoplay: 0, controls: 0, playsinline: 1, start: def.start || 0 },
+      events: {
+        onReady: () => { rec.ready = true; },
+        onError: () => { rec.failed = true; },
+      },
+    });
+  };
+  if (window.YT && window.YT.Player) build();
+  else {
+    (window.__cpYtQueue ||= []).push(build);
+    if (!window.onYouTubeIframeAPIReady) {
+      window.onYouTubeIframeAPIReady = () => window.__cpYtQueue.splice(0).forEach((f) => f());
+    }
+    loadScriptOnce("https://www.youtube.com/iframe_api");
+  }
+  return rec;
+}
+
+// A plain beep, only used if the YouTube alarm can't load (so a session end is never silent).
+function fallbackBeep(volume) {
   const ctx = audioCtx();
-  if (!ctx || volume <= 0) return;
+  if (!ctx) return;
   const out = ctx.createGain();
   out.gain.value = volume;
   out.connect(ctx.destination);
-  const fn = ALARMS[name] || ALARMS.bell;
-  let t = ctx.currentTime + 0.05;
-  for (let i = 0; i < Math.max(1, repeat); i++) t += fn(ctx, out, t) + 0.3;
+  tone(ctx, out, { at: ctx.currentTime + 0.05, freq: 880, amp: 0.5, attack: 0.008, decay: 1.5 });
+}
+
+function playAlarm(name, volume, repeat) {
+  if (volume <= 0) return;
+  const rec = alarmPlayer(name);
+  const p = rec.player;
+  if (!rec.ready || rec.failed || !p) {
+    fallbackBeep(volume);
+    return;
+  }
+  clearTimeout(rec.stopTimer);
+  const { start = 0, seconds = 4 } = rec.def;
+  let left = Math.max(1, repeat || 1);
+  const once = () => {
+    p.setVolume(Math.round(volume * 100));
+    p.seekTo(start, true);
+    p.playVideo();
+    rec.stopTimer = setTimeout(() => {
+      if (--left > 0) once();
+      else p.pauseVideo();
+    }, seconds * 1000);
+  };
+  once();
 }
 
 function ringAlarm() {
@@ -212,6 +242,12 @@ const music = {
   spStarted: false,
   spState: { position: 0, duration: 0, paused: true, playing: false },
   audio: null,
+  // Shuffle / repeat-this-song (the buttons in the song box, top right). Kept between visits.
+  shuffle: localStorage.getItem("cp-shuffle") === "1",
+  repeatOne: localStorage.getItem("cp-repeat-one") === "1",
+  spQueue: null, // shuffled song list for a Spotify playlist (the embed has no shuffle of its own)
+  spIdx: 0,
+  spTracks: null, // {context, uris}: the playlist's songs, sent by Python
 
   set(src) {
     const key = src ? JSON.stringify(src) : null;
@@ -232,6 +268,8 @@ const music = {
     if (this.audio) { this.audio.pause(); this.audio.src = ""; }
     this.yt = this.sp = this.audio = null;
     this.ytReady = this.spStarted = this.spUnlocked = false;
+    this.spQueue = null;
+    this.spIdx = 0;
     if (this.spReported) S.sendEvent?.("sp", { uri: null, playing: false, context: null, at: Date.now() });
     this.spReported = null;
     this.spState = { position: 0, duration: 0, paused: true, playing: false };
@@ -271,13 +309,21 @@ const music = {
           onReady: () => {
             this.ytReady = true;
             this.volume();
-            if (src.playlist_id) this.yt.setLoop(true);
+            if (src.playlist_id) {
+              this.yt.setLoop(true);
+              if (this.shuffle) this.yt.setShuffle(true);
+            }
             if (S.musicWanted || S.previewing) this.play();
           },
           onStateChange: (e) => {
             // Loop: when the song (or the whole playlist) ends, start again.
             if (e.data !== 0 || !(S.musicWanted || S.previewing)) return;
             const list = this.yt.getPlaylist?.();
+            if (this.repeatOne) {
+              if (list && list.length) this.yt.playVideoAt(this.yt.getPlaylistIndex());
+              else { this.yt.seekTo(0, true); this.yt.playVideo(); }
+              return;
+            }
             if (list && list.length) {
               const i = this.yt.getPlaylistIndex();
               if (i >= list.length - 1) this.yt.playVideoAt(0);
@@ -310,9 +356,16 @@ const music = {
     const holder = document.createElement("div");
     wrap.appendChild(holder);
     const key = this.key;
+    this.spSrcUri = src.spotify_uri;
+    // Shuffle already on and Python has sent this playlist's songs: start on a random one.
+    if (this.shuffle && this.spTracks?.context === src.spotify_uri && this.spTracks.uris.length > 1) {
+      this.spQueue = shuffled(this.spTracks.uris);
+      this.spIdx = 0;
+    }
     const build = (api) => {
       if (this.key !== key) return;
-      api.createController(holder, { uri: src.spotify_uri, width: "100%", height: 352 }, (controller) => {
+      const first = this.spQueue ? this.spQueue[0] : src.spotify_uri;
+      api.createController(holder, { uri: first, width: "100%", height: 352 }, (controller) => {
         if (this.key !== key) { controller.destroy(); return; }
         this.sp = controller;
         controller.addListener("playback_update", (e) => {
@@ -326,7 +379,8 @@ const music = {
             S.ui?.spotify.classList.remove("cp-spotify-nudge");
           }
           // Tell Python which song the in-page player is on, so it can show that album cover.
-          const uri = e.data.playingURI || e.data.track?.uri || e.data.uri || null;
+          let uri = e.data.playingURI || e.data.track?.uri || e.data.uri || null;
+          if (this.spQueue) uri = this.spQueue[this.spIdx];
           // The player doesn't always say which song it's on, so also send the song's length
           // (Python matches it against the playlist to find the song and its cover).
           const report = `${uri}|${!isPaused}|${Math.round(duration / 1000)}`;
@@ -334,10 +388,21 @@ const music = {
             this.spReported = report;
             S.sendEvent?.("sp", { uri, playing: !isPaused, duration, position, context: src.spotify_uri, at: Date.now() });
           }
-          // Loop: the embed stops at the end of a song or playlist, so start it again.
-          if (ended && (S.musicWanted || S.previewing)) {
+          const settling = Date.now() - (this.spSwitchAt || 0) < 3000; // just loaded a new song
+          // Repeat this song: jump back just before it ends (otherwise a playlist moves on).
+          if (this.repeatOne && !isPaused && !settling && duration > 5000 && position >= duration - 2000
+              && Date.now() - (this.spRepeatAt || 0) > 4000) {
+            this.spRepeatAt = Date.now();
             controller.seek(0);
-            controller.resume();
+            return;
+          }
+          // The embed stops at the end of a song or playlist: loop it, or go to the next shuffled song.
+          if (ended && !settling && (S.musicWanted || S.previewing)) {
+            if (this.spQueue && !this.repeatOne) this.spStep(1);
+            else {
+              controller.seek(0);
+              controller.resume();
+            }
           }
         });
         if (S.musicWanted || S.previewing) this.play();
@@ -424,10 +489,93 @@ const music = {
   },
 
   isPlaylist() {
+    if (this.sp && this.spQueue) return true;
     return !!(this.yt && this.ytReady && (this.yt.getPlaylist?.() || []).length > 1);
   },
 
+  // Load one song of the shuffled Spotify list into the embed.
+  spLoad(uri) {
+    const sp = this.sp;
+    if (!sp) return;
+    this.spSwitchAt = Date.now();
+    this.spReported = null;
+    sp.loadUri(uri);
+    if (S.musicWanted || S.previewing) {
+      this.spStarted = true;
+      // Give the embed a moment to load the song before asking it to play.
+      setTimeout(() => { if (this.sp === sp) sp.play(); }, 700);
+    } else this.spStarted = false; // the next play() starts it from the top
+  },
+
+  spStep(dir) {
+    if (!this.spQueue) return;
+    const n = this.spQueue.length;
+    this.spIdx = (this.spIdx + dir + n) % n;
+    this.spLoad(this.spQueue[this.spIdx]);
+  },
+
+  // Python sends the songs of the Spotify playlist that's loaded (only for your own playlists).
+  setTracks(context, uris) {
+    this.spTracks = context && uris && uris.length ? { context, uris } : null;
+    // Shuffle was on before the player was ready: start the shuffled list now.
+    if (this.shuffle && this.sp && !this.spQueue && this.spTracks?.context === this.spSrcUri && uris.length > 1) {
+      this.spQueue = shuffled(uris);
+      this.spIdx = 0;
+      this.spLoad(this.spQueue[0]);
+    }
+  },
+
+  // Returns false when shuffle can't work for what's loaded (a Spotify playlist that isn't yours).
+  setShuffle(on) {
+    if (this.kind === "spotify" && on) {
+      const t = this.spTracks;
+      if (!t || t.context !== this.spSrcUri || t.uris.length < 2) return false;
+    }
+    this.shuffle = on;
+    localStorage.setItem("cp-shuffle", on ? "1" : "0");
+    if (this.yt && this.ytReady && this.isPlaylist()) {
+      this.yt.setShuffle(on);
+      if (on) this.yt.playVideoAt(0); // start the new order (index 0 is now a random song)
+    }
+    if (this.kind === "spotify" && this.sp) {
+      if (on) {
+        this.spQueue = shuffled(this.spTracks.uris);
+        this.spIdx = 0;
+        this.spLoad(this.spQueue[0]);
+      } else if (this.spQueue) {
+        this.spQueue = null;
+        this.spLoad(this.spSrcUri); // back to the playlist in its own order
+      }
+    }
+    return true;
+  },
+
+  setRepeatOne(on) {
+    this.repeatOne = on;
+    localStorage.setItem("cp-repeat-one", on ? "1" : "0");
+  },
+
+  // Called a few times a second: repeat-this-song for YouTube playlists (YouTube moves on by itself).
+  watch() {
+    if (!this.repeatOne || !(this.yt && this.ytReady) || !this.isPlaylist()) return;
+    if (this.yt.getPlayerState() !== 1) return;
+    const d = this.yt.getDuration() || 0;
+    if (d > 3 && this.yt.getCurrentTime() >= d - 0.8) this.yt.seekTo(0, true);
+  },
+
+  togglePlay() {
+    audioCtx();
+    if (this.isPlaying()) {
+      S.previewing = false;
+      this.pause();
+    } else {
+      if (!S.running) S.previewing = true; // try the music without starting the timer
+      this.play();
+    }
+  },
+
   next() {
+    if (this.sp && this.spQueue) return this.spStep(1);
     if (!this.isPlaylist()) return;
     const list = this.yt.getPlaylist();
     if (this.yt.getPlaylistIndex() >= list.length - 1) this.yt.playVideoAt(0);
@@ -435,6 +583,10 @@ const music = {
   },
 
   prev() {
+    if (this.sp && this.spQueue) {
+      if (this.spState.position > 5) return this.sp.seek(0);
+      return this.spStep(-1);
+    }
     if (!this.isPlaylist()) return;
     if (this.yt.getCurrentTime() > 5 || this.yt.getPlaylistIndex() === 0) this.yt.seekTo(0, true);
     else this.yt.previousVideo();
@@ -451,6 +603,15 @@ const music = {
     return fallback;
   },
 };
+
+function shuffled(list) {
+  const a = list.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 
 // Music should play while the timer runs a focus session (and during breaks if the
 // "pause music during breaks" setting is off).
@@ -545,6 +706,7 @@ function finish({ skipped = false } = {}) {
 
 function tick() {
   if (S.data?.music && ++S.barTick % 2 === 0) updateMusicBar();
+  music.watch();
   if (!S.running) return;
   const left = Math.max(0, Math.ceil((S.endAt - Date.now()) / 1000));
   if (left !== S.remaining) {
@@ -761,14 +923,7 @@ function buildUI(parent) {
   ui.skip.onclick = () => finish({ skipped: true });
   ui.pip.onclick = openSmallWindow;
   ui.npBtn.onclick = () => {
-    audioCtx();
-    if (music.isPlaying()) {
-      S.previewing = false;
-      music.pause();
-    } else {
-      if (!S.running) S.previewing = true; // try the music without starting the timer
-      music.play();
-    }
+    music.togglePlay();
     setTimeout(updateMusicBar, 300);
   };
   ui.npPrev.onclick = () => music.prev();
@@ -870,6 +1025,8 @@ export default function (component) {
   }
 
   applySettings(data.settings);
+  alarmPlayer(S.settings.alarm_sound); // load the alarm clip early so it's ready on time
+  S.togglePlay = () => music.togglePlay();
   buildUI(parentElement);
   music.set(data.music);
   applyVisualMode();

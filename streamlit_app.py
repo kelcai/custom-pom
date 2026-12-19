@@ -10,8 +10,8 @@ import re
 
 import streamlit as st
 
-from pom import library, spotify
-from pom.component import album_art, timer
+from pom import history, library, spotify
+from pom.component import album_art, player, timer
 from pom.music import MusicLinkError, MusicSource, parse_music_link
 from pom.settings import (
     ALARM_LABELS,
@@ -34,11 +34,16 @@ ss.setdefault("hydrated", False)
 ss.setdefault("bell_nonce", 0)
 ss.setdefault("adding_task", False)
 ss.setdefault("spotify_tokens", None)
+ss.setdefault("yt_history", [])  # YouTube links you've played (newest first)
 
 try:
     SPOTIFY = spotify.load_config(st.secrets)
 except Exception:  # no secrets at all
     SPOTIFY = None
+try:
+    GITHUB = history.load_config(st.secrets)
+except Exception:  # no secrets file at all
+    GITHUB = None
 
 # ------------------------------------------------------------------ page styling
 
@@ -71,7 +76,6 @@ html.cp-has-art .st-key-panel_playlists, html.cp-has-art .st-key-panel_link, htm
 .cp-song-title { color: #fff; font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cp-song-artist { color: rgba(255,255,255,.75); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cp-song-blank { width: 72px; height: 72px; border-radius: 6px; background: rgba(255,255,255,.15); display: grid; place-items: center; font-size: 26px; color: #fff; }
-.st-key-song_btns button { background: rgba(255,255,255,.22) !important; border: none !important; color: #fff !important; min-height: 30px; padding: 2px 12px; }
 .st-key-topbar { margin-bottom: 18px; }
 [class*="st-key-pl_"] img { border-radius: 4px; }
 [class*="st-key-pl_"] button { background: transparent !important; border: none !important; color: #fff !important;
@@ -178,7 +182,20 @@ def hydrate(saved: dict) -> None:
     token = saved.get("spotify_refresh_token")
     if isinstance(token, str) and token and not ss.spotify_tokens:
         ss.spotify_tokens = {"refresh_token": token, "access_token": None, "expires_at": 0}
+    ss.yt_history = history.merge(ss.yt_history, saved.get("yt_history"))
     ss.hydrated = True
+
+
+def load_yt_history() -> None:
+    """Once per visit: pull the saved YouTube links from GitHub."""
+    if not GITHUB or ss.get("yt_history_synced"):
+        return
+    ss.yt_history_synced = True
+    try:
+        remote, _ = history.fetch(GITHUB)
+        ss.yt_history = history.merge(remote, ss.yt_history)
+    except Exception as exc:  # network / bad token: keep the browser's copy
+        ss.yt_history_error = f"Couldn't read your saved links from GitHub ({exc.__class__.__name__})."
 
 
 def current_task() -> dict | None:
@@ -192,21 +209,74 @@ def music_loaded(label: str) -> None:
 
 # ------------------------------------------------------------------ Music dialog
 
-@st.dialog("My songs", on_dismiss="rerun")
-def music_dialog() -> None:
-    if True:  # your own songs (paste links in the box on the right)
-        songs = library.list_songs()
-        if songs:
-            names = [s["name"] for s in songs]
-            urls = [s["url"] for s in songs]
-            idx = urls.index(ss.music_url) if ss.music_url in urls else 0
-            pick = st.selectbox("Your songs", range(len(songs)), index=idx, format_func=lambda i: names[i])
-            if st.button("Play this song", type="primary", width="stretch"):
-                error = set_music(urls[pick])
+def yt_history_list() -> None:
+    """Every YouTube link you've played, newest first, with a Play button each."""
+    load_yt_history()
+    st.markdown("**Your YouTube links**")
+    if ss.get("yt_history_error"):
+        st.caption(f"⚠️ {ss.yt_history_error}")
+    if not ss.yt_history:
+        st.caption("Every YouTube link you play from the box on the right is saved here.")
+        return
+    query = st.text_input("Search your links", placeholder="Search…", label_visibility="collapsed", key="yt_search")
+    shown = [e for e in ss.yt_history if query.lower() in e["title"].lower()] if query else ss.yt_history
+    with st.container(height=min(320, 52 * max(1, len(shown)) + 8), border=False):
+        for i, e in enumerate(shown):
+            c1, c2, c3 = st.columns([6, 1.3, 1], vertical_alignment="center", gap="small")
+            playing = e["url"] == ss.music_url
+            c1.markdown(f"{'▶ ' if playing else ''}{html.escape(e['title'])}", help=e["url"])
+            if c2.button("Play", key=f"yth_{i}", type="primary" if playing else "secondary"):
+                error = set_music(e["url"])
                 if error:
                     st.error(error)
                 else:
-                    music_loaded(names[pick])
+                    ss.music_source = {**ss.music_source, "label": e["title"]}
+                    music_loaded(e["title"])
+            if c3.button("🗑", key=f"ythdel_{i}", help="Delete from your saved links"):
+                ss.yt_history, err = history.remove(GITHUB, ss.yt_history, e["url"])
+                if err:
+                    st.toast(err, icon="⚠️")
+                st.rerun(scope="fragment")
+    if GITHUB:
+        st.caption("Saved in your GitHub repo (data/youtube_history.json).")
+    else:
+        st.caption("Saved in this browser only. Add a GitHub token to Secrets to keep them in your repo (see README).")
+
+
+@st.dialog("My music", on_dismiss="rerun")
+def music_dialog() -> None:
+    yt_history_list()
+    st.divider()
+    if True:  # your own songs (paste links in the box on the right)
+        st.markdown("**Your songs**")
+        songs = library.list_songs()
+        if songs:
+            with st.container(height=min(260, 52 * len(songs) + 8), border=False):
+                for i, song in enumerate(songs):
+                    c1, c2, c3 = st.columns([6, 1.3, 1], vertical_alignment="center", gap="small")
+                    playing = song["url"] == ss.music_url
+                    c1.markdown(f"{'▶ ' if playing else ''}{html.escape(song['name'])}")
+                    if c2.button("Play", key=f"song_{i}", type="primary" if playing else "secondary"):
+                        error = set_music(song["url"])
+                        if error:
+                            st.error(error)
+                        else:
+                            music_loaded(song["name"])
+                    if c3.button("🗑", key=f"songdel_{i}", help="Delete this song"):
+                        try:
+                            repo_path = library.delete_song(song["url"])
+                        except ValueError as exc:
+                            st.toast(str(exc), icon="⚠️")
+                        else:
+                            if playing:
+                                set_music("")
+                            if repo_path and GITHUB:
+                                err = history.delete_file(GITHUB, repo_path)
+                                if err:
+                                    st.toast(err, icon="⚠️")
+                            elif repo_path:
+                                st.toast("Deleted for now. It's in your GitHub repo, so delete it there too or it comes back when the app restarts.", icon="ℹ️")
+                        st.rerun(scope="fragment")
         else:
             st.caption("No songs yet.")
         upload = st.file_uploader("Upload a song", type=sorted(e.lstrip(".") for e in library.AUDIO_EXTENSIONS))
@@ -348,7 +418,7 @@ def settings_dialog() -> None:
 
 LEFT, MID, RIGHT = [1, 1.35, 1]
 with st.container(horizontal=True, horizontal_alignment="right", key="topbar"):
-    if st.button("🎵 Songs", key="hdr_music", help="Play your own songs"):
+    if st.button("🎵 Music", key="hdr_music", help="Your saved YouTube links and songs"):
         music_dialog()
     if st.button("⚙️ Setting", key="hdr_settings"):
         settings_dialog()
@@ -362,6 +432,7 @@ task_now = current_task()
 prefs = {
     "settings": ss.settings,
     "music_url": ss.music_url,
+    "yt_history": ss.yt_history[:200],
     "tasks": ss.tasks,
     "spotify_refresh_token": (ss.spotify_tokens or {}).get("refresh_token"),
 }
@@ -374,7 +445,6 @@ with mid:
             "prefs": prefs,
             "hydrated": ss.hydrated,
             "test_bell": ss.bell_nonce,
-            "cmd": ss.get("player_cmd") or {"nonce": 0},
         }
     )
 
@@ -417,6 +487,10 @@ def current_song() -> dict | None:
     now = ss.get("embed_now") or {}
     embed_playing = bool(now.get("playing"))
     context = now.get("context") or ""
+    if embed_playing and context.startswith("spotify:playlist:") and (now.get("uri") or "").startswith("spotify:track:"):
+        exact = next((t for t in own_playlist_tracks(context.rsplit(":", 1)[-1]) if t.get("uri") == now["uri"]), None)
+        if exact and exact.get("image_url"):
+            return {**exact, "playing": True, "source": "player"}
     if embed_playing and now.get("uri", "") and now["uri"].startswith("spotify:track:"):
         found = cover_for(now["uri"])
         if found:
@@ -450,11 +524,6 @@ def current_song() -> dict | None:
     return None
 
 
-def send_player(action: str) -> None:
-    nonce = (ss.get("player_cmd") or {}).get("nonce", 0) + 1
-    ss.player_cmd = {"action": action, "nonce": nonce}
-
-
 @st.fragment(run_every=5)
 def current_song_box() -> None:
     """Every 5 seconds: show the current Spotify song (top right) and use its cover as the background."""
@@ -480,14 +549,18 @@ def current_song_box() -> None:
             else:
                 st.html('<div class="cp-song-title">Nothing playing</div>'
                         '<div class="cp-song-artist">Pick a playlist or paste a link</div>')
-            if ss.music_source:
-                with st.container(horizontal=True, gap="small", key="song_btns"):
-                    if st.button("⏮", key="song_restart", help="Back to the start of the song"):
-                        send_player("restart")
-                        st.rerun(scope="app")
-                    if st.button("⏯", key="song_toggle", help="Play / pause the music"):
-                        send_player("toggle")
-                        st.rerun(scope="app")
+        src = ss.music_source or {}
+        uri = src.get("spotify_uri") or ""
+        uris = None
+        if uri.startswith("spotify:playlist:"):
+            uris = [t["uri"] for t in own_playlist_tracks(uri.rsplit(":", 1)[-1]) if t.get("uri")] or None
+        player({
+            "has_music": bool(src),
+            "kind": src.get("kind"),
+            "playlist": bool(src.get("playlist_id")) or uri.startswith(("spotify:playlist:", "spotify:album:")),
+            "context": uri if uris else None,
+            "uris": uris,
+        })
 
 
 if result.done and ss.settings["auto_check_tasks"] and task_now:
@@ -564,6 +637,14 @@ def load_link() -> None:
     else:
         ss.link_error = None
         ss.music_toast = ss.music_source["label"] if ss.music_source else None
+        if ss.music_source and ss.music_source["kind"] == "youtube":
+            ss.yt_history, err = history.record(GITHUB, ss.yt_history, ss.music_url)
+            saved = next((e for e in ss.yt_history if e["url"] == ss.music_url), None)
+            if saved and saved["title"] != ss.music_url:
+                ss.music_source = {**ss.music_source, "label": saved["title"]}
+                ss.music_toast = saved["title"]
+            if err:
+                st.toast(err, icon="⚠️")
 
 
 with right:

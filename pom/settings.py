@@ -32,7 +32,7 @@ BOOL_SETTINGS: dict[str, bool] = {
 }
 # key -> (default, allowed values)
 CHOICE_SETTINGS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "alarm_sound": ("bell", ("bell", "kitchen", "digital", "wood", "bird")),
+    "alarm_sound": ("minecraft_levelup", ("minecraft_levelup",)),
     "focus_sound": ("none", ("none", "tick_slow", "tick_fast", "white_noise", "brown_noise")),
     "hour_format": ("24", ("24", "12")),
 }
@@ -42,7 +42,8 @@ COLOR_SETTINGS: dict[str, str] = {
     "color_long": "#397097",
 }
 
-ALARM_LABELS = {"bell": "Bell", "kitchen": "Kitchen", "digital": "Digital", "wood": "Wood", "bird": "Bird"}
+# Alarm sounds are YouTube clips (see YT_ALARMS in frontend/timer.js). Add new ones in both places.
+ALARM_LABELS = {"minecraft_levelup": "Minecraft Level Up"}
 FOCUS_SOUND_LABELS = {
     "none": "None",
     "tick_slow": "Ticking Slow",

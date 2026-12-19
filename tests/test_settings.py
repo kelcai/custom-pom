@@ -21,6 +21,6 @@ def test_clean_tasks():
 
 
 def test_choices_and_colors():
-    s = clean_settings({"alarm_sound": "kitchen", "focus_sound": "jazz", "color_focus": "#ABCDEF", "color_short": "red"})
-    assert s["alarm_sound"] == "kitchen" and s["focus_sound"] == "none"
+    s = clean_settings({"alarm_sound": "bell", "focus_sound": "jazz", "color_focus": "#ABCDEF", "color_short": "red"})
+    assert s["alarm_sound"] == "minecraft_levelup" and s["focus_sound"] == "none"
     assert s["color_focus"] == "#abcdef" and s["color_short"] == DEFAULTS["color_short"]

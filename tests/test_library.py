@@ -24,3 +24,14 @@ def test_save_upload_rejects_non_audio():
 
     with pytest.raises(ValueError):
         library.save_upload("notes.txt", b"hi")
+
+
+def test_delete_song(tmp_path):
+    from pom.library import delete_song
+    music = tmp_path / "static" / "music"
+    (music / "uploads").mkdir(parents=True)
+    (music / "a.mp3").write_bytes(b"x")
+    (music / "uploads" / "b.mp3").write_bytes(b"x")
+    assert delete_song("app/static/music/a.mp3", music) == "static/music/a.mp3"
+    assert delete_song("app/static/music/uploads/b.mp3", music) is None
+    assert not (music / "a.mp3").exists()

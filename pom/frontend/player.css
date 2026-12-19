@@ -1,0 +1,21 @@
+.cpp { color: #fff; font-family: inherit; margin-top: 6px; }
+.cpp-off { opacity: .45; pointer-events: none; }
+.cpp-seek { display: flex; align-items: center; gap: 8px; font-size: 12px; font-variant-numeric: tabular-nums; color: rgba(255,255,255,.8); }
+.cpp-seek.cpp-disabled { opacity: .5; }
+.cpp-range { flex: 1; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; cursor: pointer;
+  background: linear-gradient(to right, #fff var(--cpp-fill, 0%), rgba(255,255,255,.3) var(--cpp-fill, 0%)); }
+.cpp-range::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 0; }
+.cpp-range::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 0; }
+.cpp-btns { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 6px; }
+.cpp-btn { background: transparent; border: 0; color: #fff; font-size: 17px; width: 36px; height: 36px; border-radius: 50%;
+  cursor: pointer; opacity: .75; display: grid; place-items: center; position: relative; }
+.cpp-btn:hover { opacity: 1; background: rgba(255,255,255,.12); }
+.cpp-big { background: #fff; color: #222; opacity: 1; font-size: 15px; width: 40px; height: 40px; }
+.cpp-big:hover { background: #fff; transform: scale(1.05); }
+.cpp-on { opacity: 1; }
+.cpp-on::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #1ed760; }
+.cpp-dim { opacity: .35; }
+.cpp-note { font-size: 12px; color: rgba(255,255,255,.85); text-align: center; max-height: 0; overflow: hidden; transition: max-height .2s; }
+.cpp-note.cpp-show { max-height: 60px; margin-top: 4px; }
+/* The old music bar under the timer: its controls now live in the song box. */
+.cp-np { display: none !important; }

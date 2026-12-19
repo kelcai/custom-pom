@@ -48,3 +48,16 @@ _ART = st.components.v2.component(
 def album_art(image_url: str | None, enabled: bool) -> None:
     """Show (or clear) the album-cover background."""
     _ART(key="custom_pom_album_art", data={"image_url": image_url, "enabled": enabled})
+
+
+_PLAYER = st.components.v2.component(
+    "custom_pom_player",
+    css=(FRONTEND / "player.css").read_text(encoding="utf-8"),
+    js=(FRONTEND / "player.js").read_text(encoding="utf-8"),
+    isolate_styles=False,
+)
+
+
+def player(data: dict) -> None:
+    """Scrub bar and shuffle / prev / play / next / repeat buttons for the song box."""
+    _PLAYER(key="custom_pom_player", data=data)

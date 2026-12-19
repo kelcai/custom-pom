@@ -59,3 +59,26 @@ def save_upload(filename: str, data: bytes) -> dict:
     if not path.exists():
         path.write_bytes(data)
     return {"name": Path(name).stem.replace("_", " "), "file": path.name, "url": _url(path)}
+
+
+def song_path(url: str, music_dir: Path = MUSIC_DIR) -> Path | None:
+    """The file behind a song url, if it's inside the music folder."""
+    if not url.startswith("app/static/"):
+        return None
+    path = (music_dir.parent / url.removeprefix("app/static/")).resolve()
+    if not path.is_relative_to(music_dir.resolve()) or not path.is_file():
+        return None
+    return path
+
+
+def delete_song(url: str, music_dir: Path = MUSIC_DIR) -> str | None:
+    """Delete a song file. Returns its path in the repo (e.g. static/music/x.mp3) if it's a
+    committed song (not an upload), so the caller can also remove it from GitHub."""
+    path = song_path(url, music_dir)
+    if path is None:
+        raise ValueError("That song isn't in your music folder any more.")
+    in_uploads = path.is_relative_to((music_dir / "uploads").resolve())
+    path.unlink()
+    if in_uploads:
+        return None
+    return "static/" + path.relative_to(music_dir.resolve().parent).as_posix()
