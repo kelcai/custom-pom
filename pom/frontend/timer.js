@@ -327,10 +327,12 @@ const music = {
           }
           // Tell Python which song the in-page player is on, so it can show that album cover.
           const uri = e.data.playingURI || e.data.track?.uri || e.data.uri || null;
-          const report = `${uri}|${!isPaused}`;
-          if (report !== this.spReported) {
+          // The player doesn't always say which song it's on, so also send the song's length
+          // (Python matches it against the playlist to find the song and its cover).
+          const report = `${uri}|${!isPaused}|${Math.round(duration / 1000)}`;
+          if (report !== this.spReported && duration > 0) {
             this.spReported = report;
-            S.sendEvent?.("sp", { uri, playing: !isPaused, context: src.spotify_uri, at: Date.now() });
+            S.sendEvent?.("sp", { uri, playing: !isPaused, duration, position, context: src.spotify_uri, at: Date.now() });
           }
           // Loop: the embed stops at the end of a song or playlist, so start it again.
           if (ended && (S.musicWanted || S.previewing)) {
@@ -872,6 +874,19 @@ export default function (component) {
   music.set(data.music);
   applyVisualMode();
   render();
+
+  // Buttons in the Python "current song" box send commands here.
+  if (data.cmd && data.cmd.nonce !== S.lastCmd) {
+    const first = S.lastCmd === undefined;
+    S.lastCmd = data.cmd.nonce;
+    if (!first) {
+      audioCtx();
+      if (data.cmd.action === "toggle") {
+        if (music.isPlaying()) { S.previewing = false; music.pause(); }
+        else { if (!S.running) S.previewing = true; music.play(); }
+      } else if (data.cmd.action === "restart") music.seek(0);
+    }
+  }
 
   if (data.test_bell && data.test_bell !== S.lastBell) {
     S.lastBell = data.test_bell;

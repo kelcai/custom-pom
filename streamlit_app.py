@@ -65,7 +65,14 @@ html.cp-has-art .st-key-panel_playlists, html.cp-has-art .st-key-panel_link, htm
 .cp-panel-title { font-weight: 700; font-size: 18px; color: #fff; padding-bottom: 10px; border-bottom: 2px solid rgba(255,255,255,.5); margin-bottom: 6px; }
 [class*="st-key-pl_"] { border-radius: 6px; padding: 6px 8px; }
 [class*="st-key-pl_"]:hover { background: rgba(255,255,255,.1); }
-.st-key-pl_current { background: rgba(255,255,255,.2) !important; }
+[class*="st-key-pl_"][class*="_cur"] { background: rgba(255,255,255,.2) !important; }
+.st-key-panel_song { background: rgba(0,0,0,.28); border-radius: 10px; padding: 12px; backdrop-filter: blur(4px); }
+.st-key-panel_song img { border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+.cp-song-title { color: #fff; font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-song-artist { color: rgba(255,255,255,.75); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-song-blank { width: 72px; height: 72px; border-radius: 6px; background: rgba(255,255,255,.15); display: grid; place-items: center; font-size: 26px; color: #fff; }
+.st-key-song_btns button { background: rgba(255,255,255,.22) !important; border: none !important; color: #fff !important; min-height: 30px; padding: 2px 12px; }
+.st-key-topbar { margin-bottom: 18px; }
 [class*="st-key-pl_"] img { border-radius: 4px; }
 [class*="st-key-pl_"] button { background: transparent !important; border: none !important; color: #fff !important;
   justify-content: flex-start; text-align: left; padding: 0; min-height: 0; font-weight: 700; }
@@ -340,16 +347,11 @@ def settings_dialog() -> None:
 # ------------------------------------------------------------------ header (above the timer)
 
 LEFT, MID, RIGHT = [1, 1.35, 1]
-_, head, _ = st.columns([LEFT, MID, RIGHT], gap="large")
-with head:
-    _, head_r = st.columns([3, 2], vertical_alignment="center")
-    with head_r:
-        b1, b2 = st.columns(2)
-        if b1.button("🎵 Songs", key="hdr_music", width="stretch", help="Play your own songs"):
-            music_dialog()
-        if b2.button("⚙️ Setting", key="hdr_settings", width="stretch"):
-            settings_dialog()
-    st.html('<div class="cp-rule"></div>')
+with st.container(horizontal=True, horizontal_alignment="right", key="topbar"):
+    if st.button("🎵 Songs", key="hdr_music", help="Play your own songs"):
+        music_dialog()
+    if st.button("⚙️ Setting", key="hdr_settings"):
+        settings_dialog()
 
 left, mid, right = st.columns([LEFT, MID, RIGHT], gap="large")
 
@@ -372,6 +374,7 @@ with mid:
             "prefs": prefs,
             "hydrated": ss.hydrated,
             "test_bell": ss.bell_nonce,
+            "cmd": ss.get("player_cmd") or {"nonce": 0},
         }
     )
 
@@ -389,62 +392,103 @@ def cover_for(uri: str) -> dict | None:
     return spotify.oembed_cover(uri)
 
 
-def embed_cover() -> dict | None:
-    """Cover of the song the in-page Spotify player is playing (or its playlist's cover)."""
-    now = ss.get("embed_now") or {}
-    if not now.get("playing"):
-        return None
-    if now.get("uri"):
-        cover = cover_for(now["uri"])
-        if cover:
-            return cover
-    context = now.get("context") or ""
-    if context.startswith("spotify:playlist:"):
-        pid = context.rsplit(":", 1)[-1]
-        for pl in ss.get("playlists") or []:
-            if pl["id"] == pid and pl.get("image_large"):
-                return {"image_url": pl["image_large"], "title": pl["name"]}
-    return cover_for(context) if context else None
+def own_playlist_tracks(playlist_id: str) -> list[dict]:
+    """Songs of a playlist (cached for the session); empty if Spotify won't share them."""
+    cache = ss.setdefault("playlist_tracks", {})
+    if playlist_id not in cache:
+        tracks: list[dict] = []
+        if SPOTIFY and ss.spotify_tokens:
+            try:
+                ss.spotify_tokens = spotify.ensure_fresh(SPOTIFY, ss.spotify_tokens)
+                tracks = spotify.playlist_tracks(ss.spotify_tokens, playlist_id)
+            except spotify.SpotifyError:
+                tracks = []
+        cache[playlist_id] = tracks
+    return cache[playlist_id]
 
 
-@st.fragment(run_every=5)
-def spotify_now_playing() -> None:
-    """Every 5 seconds: work out which Spotify song is playing and use its cover as the background.
+def current_song() -> dict | None:
+    """The Spotify song playing right now: {title, artist, image_url, thumb_url, playing, source}.
 
-    First the in-page Spotify player (no sign-in needed), then, if you've connected Spotify,
-    whatever is playing on your account (phone, computer, web player).
+    In order: the song the in-page player names; your account's "currently playing" (also covers
+    your phone/computer); the in-page player's song matched by length within the playlist; and
+    last, the playlist's own cover.
     """
-    if not ss.settings["album_art_background"]:
-        album_art(None, False)
-        return
-    cover, line = embed_cover(), None
-    if cover:
-        line = cover["title"]
-    elif SPOTIFY and ss.spotify_tokens:
+    now = ss.get("embed_now") or {}
+    embed_playing = bool(now.get("playing"))
+    context = now.get("context") or ""
+    if embed_playing and now.get("uri", "") and now["uri"].startswith("spotify:track:"):
+        found = cover_for(now["uri"])
+        if found:
+            return {"title": found["title"], "artist": "", "image_url": found["image_url"],
+                    "thumb_url": found["image_url"], "playing": True, "source": "player"}
+    if SPOTIFY and ss.spotify_tokens:
         try:
             ss.spotify_tokens = spotify.ensure_fresh(SPOTIFY, ss.spotify_tokens)
             track = spotify.now_playing(ss.spotify_tokens)
         except spotify.SpotifyError as exc:
             if "expired" in str(exc) or "isn't connected" in str(exc):
                 ss.spotify_tokens = None
-            st.caption(f"⚠️ {exc}")
             track = None
         if track and track["is_playing"] and track["image_url"]:
-            cover = {"image_url": track["image_url"]}
-            line = f'{track["title"]} · {track["artist"]}'
-    album_art(cover["image_url"] if cover else None, True)
-    if line:
-        st.html(
-            '<div style="text-align:center;font-size:13px;opacity:.8;margin-top:-6px">🎧 '
-            f"{html.escape(line)}</div>"
-        )
+            return {"title": track["title"], "artist": track["artist"], "image_url": track["image_url"],
+                    "thumb_url": track["image_url"], "playing": True, "source": "account"}
+    if embed_playing and context.startswith("spotify:playlist:"):
+        pid = context.rsplit(":", 1)[-1]
+        match = spotify.match_by_duration(own_playlist_tracks(pid), now.get("duration") or 0)
+        if match and match["image_url"]:
+            return {**match, "playing": True, "source": "player"}
+        for pl in ss.get("playlists") or []:
+            if pl["id"] == pid and pl.get("image_large"):
+                return {"title": pl["name"], "artist": "Playlist", "image_url": pl["image_large"],
+                        "thumb_url": pl.get("image") or pl["image_large"], "playing": True, "source": "playlist"}
+    if embed_playing and context:
+        found = cover_for(context)
+        if found:
+            return {"title": found["title"], "artist": "", "image_url": found["image_url"],
+                    "thumb_url": found["image_url"], "playing": True, "source": "playlist"}
+    return None
 
 
-with mid:
-    if (SPOTIFY and ss.spotify_tokens) or (ss.music_source or {}).get("kind") == "spotify":
-        spotify_now_playing()
-    else:
-        album_art(None, False)
+def send_player(action: str) -> None:
+    nonce = (ss.get("player_cmd") or {}).get("nonce", 0) + 1
+    ss.player_cmd = {"action": action, "nonce": nonce}
+
+
+@st.fragment(run_every=5)
+def current_song_box() -> None:
+    """Every 5 seconds: show the current Spotify song (top right) and use its cover as the background."""
+    song = current_song() if ((SPOTIFY and ss.spotify_tokens) or (ss.music_source or {}).get("kind") == "spotify") else None
+    album_art(song["image_url"] if song else None, ss.settings["album_art_background"])
+    with st.container(key="panel_song"):
+        c1, c2 = st.columns([1, 3], vertical_alignment="center", gap="small")
+        if song and song.get("thumb_url"):
+            c1.image(song["thumb_url"], width=72)
+        else:
+            c1.html('<div class="cp-song-blank">♪</div>')
+        with c2:
+            if song:
+                st.html(
+                    f'<div class="cp-song-title">{html.escape(song["title"])}</div>'
+                    f'<div class="cp-song-artist">{html.escape(song["artist"])}</div>'
+                )
+            elif ss.music_source:
+                st.html(
+                    f'<div class="cp-song-title">{html.escape(ss.music_source["label"])}</div>'
+                    '<div class="cp-song-artist">Not playing</div>'
+                )
+            else:
+                st.html('<div class="cp-song-title">Nothing playing</div>'
+                        '<div class="cp-song-artist">Pick a playlist or paste a link</div>')
+            if ss.music_source:
+                with st.container(horizontal=True, gap="small", key="song_btns"):
+                    if st.button("⏮", key="song_restart", help="Back to the start of the song"):
+                        send_player("restart")
+                        st.rerun(scope="app")
+                    if st.button("⏯", key="song_toggle", help="Play / pause the music"):
+                        send_player("toggle")
+                        st.rerun(scope="app")
+
 
 if result.done and ss.settings["auto_check_tasks"] and task_now:
     task_now["done"] = True
@@ -494,9 +538,13 @@ with left, st.container(key="panel_playlists"):
             st.caption("No playlists found on your Spotify.")
         current_uri = (ss.music_source or {}).get("spotify_uri")
         with st.container(height=620, border=False):
+            seen: set[str] = set()
             for pl in ss.get("playlists") or []:
+                if pl["id"] in seen:  # the same playlist can be listed twice
+                    continue
+                seen.add(pl["id"])
                 is_current = current_uri == f"spotify:playlist:{pl['id']}"
-                with st.container(key="pl_current" if is_current else f"pl_{pl['id']}"):
+                with st.container(key=f"pl_{pl['id']}_cur" if is_current else f"pl_{pl['id']}"):
                     c1, c2 = st.columns([1, 4], vertical_alignment="center", gap="small")
                     if pl["image"]:
                         c1.image(pl["image"], width=48)
@@ -519,8 +567,9 @@ def load_link() -> None:
 
 
 with right:
+    current_song_box()
     with st.container(key="panel_link"):
-        st.html('<div class="cp-panel-title">Upload link</div>')
+        st.html('<div class="cp-panel-title">YouTube / Spotify link</div>')
         with st.form("link_form", border=False, clear_on_submit=False):
             st.text_input(
                 "Paste a Spotify, YouTube or .mp3 link",

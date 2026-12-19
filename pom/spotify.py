@@ -139,6 +139,7 @@ def has_playlist_access(tokens: dict | None) -> bool:
 def my_playlists(tokens: dict, limit: int = 300) -> list[dict]:
     """All playlists in your library (yours and ones you follow), newest first like in Spotify."""
     out: list[dict] = []
+    seen: set[str] = set()
     url = f"{API_URL}/me/playlists"
     params = {"limit": 50, "offset": 0}
     while url and len(out) < limit:
@@ -151,9 +152,64 @@ def my_playlists(tokens: dict, limit: int = 300) -> list[dict]:
         if resp.status_code != 200:
             raise SpotifyError(f"Spotify said {resp.status_code}: {resp.text[:120]}")
         body = resp.json()
-        out.extend(p for p in (parse_playlist(i) for i in body.get("items") or []) if p)
+        for pl in (parse_playlist(i) for i in body.get("items") or []):
+            if pl and pl["id"] not in seen:  # Spotify can list the same playlist twice
+                seen.add(pl["id"])
+                out.append(pl)
         url, params = body.get("next"), None  # "next" already carries offset/limit
     return out[:limit]
+
+
+def playlist_tracks(tokens: dict, playlist_id: str, limit: int = 500) -> list[dict]:
+    """Songs in one of your own playlists (Spotify only shares the contents of your own)."""
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    out: list[dict] = []
+    # Spotify renamed this endpoint's "tracks" to "items" in 2026; try the new name first.
+    for path in ("items", "tracks"):
+        url, params = f"{API_URL}/playlists/{playlist_id}/{path}", {"limit": 100}
+        try:
+            resp = requests.get(url, headers=headers, params=params, timeout=10)
+        except requests.RequestException:
+            return []
+        if resp.status_code == 404:
+            continue
+        while resp.status_code == 200 and len(out) < limit:
+            body = resp.json()
+            out.extend(t for t in (parse_track((e or {}).get("item") or (e or {}).get("track")) for e in body.get("items") or []) if t)
+            nxt = body.get("next")
+            if not nxt:
+                break
+            try:
+                resp = requests.get(nxt, headers=headers, timeout=10)
+            except requests.RequestException:
+                break
+        return out
+    return out
+
+
+def parse_track(item: dict | None) -> dict | None:
+    if not item or not item.get("duration_ms"):
+        return None
+    album = item.get("album") or {}
+    images = sorted((i for i in album.get("images") or [] if i and i.get("url")), key=lambda i: i.get("width") or 0, reverse=True)
+    return {
+        "uri": item.get("uri"),
+        "title": item.get("name", ""),
+        "artist": ", ".join(a.get("name", "") for a in item.get("artists") or [] if a.get("name")),
+        "duration_ms": int(item["duration_ms"]),
+        "image_url": images[0]["url"] if images else None,
+        "thumb_url": images[-1]["url"] if images else None,
+    }
+
+
+def match_by_duration(tracks: list[dict], duration_ms: float, tolerance_ms: int = 1500) -> dict | None:
+    """The in-page player only tells us the song's length; find the playlist song with that length."""
+    if not duration_ms:
+        return None
+    best = min(tracks, key=lambda t: abs(t["duration_ms"] - duration_ms), default=None)
+    if best and abs(best["duration_ms"] - duration_ms) <= tolerance_ms:
+        return best
+    return None
 
 
 def parse_playlist(item: dict | None) -> dict | None:

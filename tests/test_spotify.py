@@ -59,3 +59,16 @@ def test_uri_to_url():
     assert spotify.uri_to_url("spotify:track:abc") == "https://open.spotify.com/track/abc"
     assert spotify.uri_to_url("spotify:playlist:xyz") == "https://open.spotify.com/playlist/xyz"
     assert spotify.uri_to_url("nope") is None and spotify.uri_to_url(None) is None
+
+
+def test_parse_track_and_match_by_duration():
+    tracks = [
+        spotify.parse_track({"uri": "spotify:track:a", "name": "Purple Rain", "artists": [{"name": "Prince"}], "duration_ms": 521000,
+                             "album": {"images": [{"url": "s", "width": 64}, {"url": "L", "width": 640}]}}),
+        spotify.parse_track({"uri": "spotify:track:b", "name": "Every Breath", "artists": [{"name": "The Police"}], "duration_ms": 253000, "album": {}}),
+    ]
+    assert tracks[0]["image_url"] == "L" and tracks[0]["thumb_url"] == "s"
+    assert spotify.match_by_duration(tracks, 253400)["title"] == "Every Breath"
+    assert spotify.match_by_duration(tracks, 100000) is None
+    assert spotify.match_by_duration([], 1000) is None
+    assert spotify.parse_track({"name": "no length"}) is None
