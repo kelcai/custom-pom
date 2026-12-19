@@ -42,7 +42,7 @@ COLOR_SETTINGS: dict[str, str] = {
     "color_long": "#397097",
 }
 
-# Alarm sounds are YouTube clips (see YT_ALARMS in frontend/timer.js). Add new ones in both places.
+# Alarm sounds are files in static/alarms (see FILE_ALARMS in frontend/timer.js). Add new ones in both places.
 ALARM_LABELS = {"minecraft_levelup": "Minecraft Level Up"}
 FOCUS_SOUND_LABELS = {
     "none": "None",

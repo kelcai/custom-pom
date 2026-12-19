@@ -47,6 +47,20 @@ def load_config(secrets) -> GitHubConfig | None:
                         branch=str(section.get("branch") or "main"))
 
 
+def explain(exc: Exception, doing: str) -> str:
+    """A readable reason a GitHub call failed."""
+    resp = getattr(exc, "response", None)
+    code = getattr(resp, "status_code", None)
+    why = {
+        401: "the token in Secrets isn't valid (expired or mistyped)",
+        403: "the token can't write to this repo. Give it access to custom-pom with Contents: Read and write",
+        404: "the token can't see the repo. Give it access to custom-pom (or check repo = \"owner/name\" in Secrets)",
+    }.get(code)
+    if why:
+        return f"Couldn't {doing} on GitHub: {why}."
+    return f"Couldn't {doing} on GitHub ({code or exc.__class__.__name__})."
+
+
 def video_key(url: str) -> str | None:
     """A stable id for a YouTube link (video or playlist), or None if it isn't YouTube."""
     try:
@@ -157,7 +171,7 @@ def record(cfg: GitHubConfig | None, local: list[dict], url: str) -> tuple[list[
             else:
                 raise
     except requests.RequestException as exc:
-        return entries, f"Couldn't save to GitHub ({exc.__class__.__name__}); kept in this browser."
+        return entries, explain(exc, "save the link") + " Kept in this browser."
     return entries, None
 
 
@@ -174,7 +188,7 @@ def remove(cfg: GitHubConfig | None, local: list[dict], url: str) -> tuple[list[
             save(cfg, kept, sha, f"remove {url}")
         entries = kept
     except requests.RequestException as exc:
-        return entries, f"Couldn't update GitHub ({exc.__class__.__name__}); removed in this browser."
+        return entries, explain(exc, "remove the link") + " Removed in this browser."
     return entries, None
 
 
@@ -191,5 +205,5 @@ def delete_file(cfg: GitHubConfig, path: str) -> str | None:
                             json={"message": f"Delete song {path.rsplit('/', 1)[-1]}", "sha": sha, "branch": cfg.branch})
         d.raise_for_status()
     except requests.RequestException as exc:
-        return f"Couldn't delete it from GitHub ({exc.__class__.__name__}); it may come back after the app restarts."
+        return explain(exc, "delete the song") + " It may come back after the app restarts."
     return None

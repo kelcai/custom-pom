@@ -19,7 +19,7 @@ A simple Pomodoro timer for studying, built in Python with [Streamlit](https://s
 - Songs **loop** when they end; a **YouTube playlist** link plays through the whole playlist and starts over.
 - The **👁 button in the bottom-left corner** (or the **H** key) hides the timer and buttons so only the video
   shows, with a small countdown next to the button. Press it again to bring everything back.
-- When a focus session ends, the **music pauses and the alarm plays** (the Minecraft level-up sound; more can be added in `YT_ALARMS` in `timer.js` plus `ALARM_LABELS` in `pom/settings.py`). When the break ends, the music picks back up.
+- When a focus session ends, the **music pauses and the alarm plays** (the Minecraft level-up sound; more can be added: put the file in `static/alarms/`, then add it to `FILE_ALARMS` in `timer.js` and `ALARM_LABELS` in `pom/settings.py`). When the break ends, the music picks back up.
   (Turn off "Pause music during breaks" to keep music going through breaks.)
 - **Setting** has the same sections as Pomofocus: Timer, Task (auto check, check to bottom), Sound
   (alarm sound with volume and repeat, ticking / white noise / brown noise focus sounds), Theme (your own

@@ -29,6 +29,8 @@ st.set_page_config(page_title="custom-pom", page_icon="🍅", layout="wide", ini
 
 ss = st.session_state
 ss.setdefault("settings", dict(DEFAULTS))
+# Re-check every run: a setting saved by an older version (e.g. a removed alarm sound) falls back to its default.
+ss.settings = clean_settings(ss.settings)
 ss.setdefault("music_url", "")
 ss.setdefault("music_source", None)
 ss.setdefault("tasks", [])
@@ -199,7 +201,7 @@ def load_yt_history() -> None:
         remote, _ = history.fetch(GITHUB)
         ss.yt_history = history.merge(remote, ss.yt_history)
     except Exception as exc:  # network / bad token: keep the browser's copy
-        ss.yt_history_error = f"Couldn't read your saved links from GitHub ({exc.__class__.__name__})."
+        ss.yt_history_error = history.explain(exc, "read your saved links")
 
 
 def current_task() -> dict | None:
@@ -347,7 +349,7 @@ def settings_body() -> None:
     section("🔊 Sound")
     alarm_keys = list(ALARM_LABELS)
     s["alarm_sound"] = row("Alarm Sound").selectbox(
-        "Alarm Sound", alarm_keys, alarm_keys.index(s["alarm_sound"]), format_func=ALARM_LABELS.get, label_visibility=hide
+        "Alarm Sound", alarm_keys, alarm_keys.index(s["alarm_sound"]) if s["alarm_sound"] in alarm_keys else 0, format_func=ALARM_LABELS.get, label_visibility=hide
     )
     a1, a2, a3 = st.columns([3, 1, 1], vertical_alignment="center")
     s["alarm_volume"] = a1.slider("Alarm volume", 0, 100, s["alarm_volume"], label_visibility=hide)
@@ -428,7 +430,7 @@ def load_sessions() -> None:
         remote, _ = history.fetch_json(GITHUB, stats.PATH)
         ss.sessions = stats.merge(remote or [], ss.sessions)
     except Exception as exc:
-        ss.sessions_error = f"Couldn't read your saved stats from GitHub ({exc.__class__.__name__})."
+        ss.sessions_error = history.explain(exc, "read your saved stats")
 
 
 def save_sessions(message: str) -> None:
@@ -443,7 +445,7 @@ def save_sessions(message: str) -> None:
             return
         except Exception as exc:
             err = exc
-    st.toast(f"Couldn't save stats to GitHub ({err.__class__.__name__}); kept in this browser.", icon="⚠️")
+    st.toast(history.explain(err, "save your stats") + " Kept in this browser.", icon="⚠️")
 
 
 def record_session(evt: dict) -> None:

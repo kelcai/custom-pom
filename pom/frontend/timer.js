@@ -78,50 +78,24 @@ function tone(ctx, out, { at, freq, type = "sine", attack = 0.005, decay = 0.5, 
   osc.stop(at + decay + 0.05);
 }
 
-// Alarm sounds are YouTube clips, played in a hidden YouTube player.
-// To add one: an entry here (video id, where the sound starts, and how many seconds to play)
-// and a label in ALARM_LABELS in pom/settings.py.
-const YT_ALARMS = {
-  minecraft_levelup: { video: "u-LZWxCYcKM", start: 0, seconds: 4 },
+// Alarm sounds are audio files in static/alarms (served at app/static/alarms/...).
+// To add one: put the file in static/alarms, add an entry here, and a label in
+// ALARM_LABELS in pom/settings.py.
+const FILE_ALARMS = {
+  minecraft_levelup: "app/static/alarms/minecraft_levelup.mp3",
 };
 
-const alarmPlayers = {}; // name -> { player, ready }
+const alarmAudio = {}; // name -> HTMLAudioElement (preloaded)
 
 function alarmPlayer(name) {
-  const def = YT_ALARMS[name] || YT_ALARMS.minecraft_levelup;
-  if (alarmPlayers[name]) return alarmPlayers[name];
-  const rec = (alarmPlayers[name] = { player: null, ready: false, def });
-  let box = document.getElementById("cp-alarm-players");
-  if (!box) {
-    box = document.createElement("div");
-    box.id = "cp-alarm-players";
-    // Off-screen (YouTube won't play in a hidden or tiny frame).
-    box.style.cssText = "position:fixed;left:-10000px;top:0;width:200px;height:200px;pointer-events:none;opacity:0;";
-    document.body.appendChild(box);
+  const url = FILE_ALARMS[name] || FILE_ALARMS.minecraft_levelup;
+  if (!alarmAudio[url]) {
+    const a = new Audio(url);
+    a.preload = "auto";
+    a.addEventListener("error", () => { a.failed = true; });
+    alarmAudio[url] = a;
   }
-  const holder = document.createElement("div");
-  box.appendChild(holder);
-  const build = () => {
-    rec.player = new YT.Player(holder, {
-      width: 200,
-      height: 200,
-      videoId: def.video,
-      playerVars: { autoplay: 0, controls: 0, playsinline: 1, start: def.start || 0 },
-      events: {
-        onReady: () => { rec.ready = true; },
-        onError: () => { rec.failed = true; },
-      },
-    });
-  };
-  if (window.YT && window.YT.Player) build();
-  else {
-    (window.__cpYtQueue ||= []).push(build);
-    if (!window.onYouTubeIframeAPIReady) {
-      window.onYouTubeIframeAPIReady = () => window.__cpYtQueue.splice(0).forEach((f) => f());
-    }
-    loadScriptOnce("https://www.youtube.com/iframe_api");
-  }
-  return rec;
+  return alarmAudio[url];
 }
 
 // A plain beep, only used if the YouTube alarm can't load (so a session end is never silent).
@@ -136,25 +110,15 @@ function fallbackBeep(volume) {
 
 function playAlarm(name, volume, repeat) {
   if (volume <= 0) return;
-  const rec = alarmPlayer(name);
-  const p = rec.player;
-  if (!rec.ready || rec.failed || !p) {
-    fallbackBeep(volume);
-    return;
-  }
-  clearTimeout(rec.stopTimer);
-  const { start = 0, seconds = 4 } = rec.def;
+  const a = alarmPlayer(name);
+  if (a.failed) return fallbackBeep(volume);
   let left = Math.max(1, repeat || 1);
-  const once = () => {
-    p.setVolume(Math.round(volume * 100));
-    p.seekTo(start, true);
-    p.playVideo();
-    rec.stopTimer = setTimeout(() => {
-      if (--left > 0) once();
-      else p.pauseVideo();
-    }, seconds * 1000);
+  a.onended = () => {
+    if (--left > 0) { a.currentTime = 0; a.play().catch(() => {}); }
   };
-  once();
+  a.volume = Math.min(1, volume);
+  a.currentTime = 0;
+  a.play().catch(() => fallbackBeep(volume));
 }
 
 function ringAlarm() {
