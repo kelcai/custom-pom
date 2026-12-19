@@ -5,7 +5,9 @@ A simple Pomodoro timer for studying, built in Python with [Streamlit](https://s
 - **25 / 5 by default**, with a 15-minute long break every 4 pomodoros. All lengths are adjustable in **Setting**.
 - **Fully automatic**: when a session ends, the next one starts on its own. It only stops if you press PAUSE.
   (Turn off "Auto start breaks" / "Auto start pomodoros" if you ever want it to wait.)
-- **Your own music** under **Music**: paste a link, pick one of your own songs, or upload one.
+- **Layout**: your Spotify playlists on the left (click one to play it), the timer in the middle, and on the right
+  a box to paste any Spotify / YouTube / .mp3 link with your task list under it.
+- **Your own songs** under **🎵 Songs**: pick one from the repo's `static/music` folder or upload one.
   - **YouTube** video or playlist: plays during focus, and its video fills the page behind the timer
     (lofi-style visuals). Turn "YouTube video as page background" off to show it as a small corner player.
   - **Spotify** track, album or playlist: plays in a small Spotify player under the timer.
@@ -23,9 +25,8 @@ A simple Pomodoro timer for studying, built in Python with [Streamlit](https://s
   (5 alarm sounds with volume and repeat, ticking / white noise / brown noise focus sounds), Theme (your own
   colors, 12/24-hour, dark mode while running, a small always-on-top window) and Notification (reminder
   N minutes before the end, desktop notifications).
-- **Album cover background** (optional): connect Spotify and the background becomes the cover of whatever
-  song is playing on your Spotify account (the in-page player, your phone or your computer). Read-only.
-  Setup steps are below.
+- **Album cover background**: while Spotify plays, the background becomes the album cover. For the in-page
+  player this needs no sign-in; if you connect Spotify it also follows what's playing on your phone or computer.
 - Simple task list; the first unfinished task is shown under the timer.
 - Settings, music link and tasks are remembered in your browser.
 
@@ -53,7 +54,7 @@ The app goes to sleep after a while with no visitors; opening it wakes it in a f
   drop in your `.mp3`/`.m4a` files and commit. They show up under **Music → My songs** after the app redeploys.
 - **Just for now:** **Music → My songs → Upload a song**. Uploads are lost when the app restarts or sleeps.
 
-## Spotify album cover background (optional)
+## Spotify playlists and album covers (optional)
 
 1. In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), open your app → **Settings**.
 2. Under **Redirect URIs** add your app's address exactly, with the trailing slash, e.g.
@@ -71,7 +72,7 @@ The app goes to sleep after a while with no visitors; opening it wakes it in a f
 
 5. In custom-pom open **Setting → Spotify → Connect Spotify**, agree, and keep using the tab that opens.
 
-The app only asks for permission to see what's playing (`user-read-currently-playing`), checks every 5 seconds,
+The app only asks for read-only permissions: what's playing (`user-read-currently-playing`) and your playlist list (`playlist-read-private`, `playlist-read-collaborative`), checks every 5 seconds,
 and remembers the sign-in in your browser. Never put the client secret in the code or commit it; it only
 belongs in Streamlit's Secrets box (or a local `.streamlit/secrets.toml`, which is git-ignored).
 

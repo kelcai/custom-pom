@@ -23,7 +23,7 @@ from pom.settings import (
     new_task_id,
 )
 
-st.set_page_config(page_title="custom-pom", page_icon="🍅", layout="centered", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="custom-pom", page_icon="🍅", layout="wide", initial_sidebar_state="collapsed")
 
 ss = st.session_state
 ss.setdefault("settings", dict(DEFAULTS))
@@ -53,7 +53,28 @@ html, body { background: var(--cp-bg); }
 html.cp-has-bg body { background: #000; }
 html.cp-has-bg .stApp, html.cp-has-bg [data-testid="stAppViewContainer"] { background: transparent !important; }
 html.cp-has-bg .stApp { z-index: 1; }
-[data-testid="stMainBlockContainer"] { padding-top: 1.5rem; max-width: 560px; }
+[data-testid="stMainBlockContainer"] { padding-top: 1.5rem; max-width: 1500px; }
+/* side panels */
+.st-key-panel_playlists, .st-key-panel_link, .st-key-panel_tasks {
+  background: rgba(0,0,0,.16); border-radius: 10px; padding: 16px;
+}
+html.cp-has-bg .st-key-panel_playlists, html.cp-has-bg .st-key-panel_link, html.cp-has-bg .st-key-panel_tasks,
+html.cp-has-art .st-key-panel_playlists, html.cp-has-art .st-key-panel_link, html.cp-has-art .st-key-panel_tasks {
+  background: rgba(0,0,0,.32); backdrop-filter: blur(4px);
+}
+.cp-panel-title { font-weight: 700; font-size: 18px; color: #fff; padding-bottom: 10px; border-bottom: 2px solid rgba(255,255,255,.5); margin-bottom: 6px; }
+[class*="st-key-pl_"] { border-radius: 6px; padding: 6px 8px; }
+[class*="st-key-pl_"]:hover { background: rgba(255,255,255,.1); }
+.st-key-pl_current { background: rgba(255,255,255,.2) !important; }
+[class*="st-key-pl_"] img { border-radius: 4px; }
+[class*="st-key-pl_"] button { background: transparent !important; border: none !important; color: #fff !important;
+  justify-content: flex-start; text-align: left; padding: 0; min-height: 0; font-weight: 700; }
+[class*="st-key-pl_"] button p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+[class*="st-key-pl_"] button > div, [class*="st-key-pl_"] button [data-testid="stMarkdownContainer"] { justify-content: flex-start; width: 100%; text-align: left; }
+[class*="st-key-pl_"] [data-testid="stCaptionContainer"] p { color: rgba(255,255,255,.7) !important; margin-top: -10px; }
+.cp-pl-blank { width: 48px; height: 48px; border-radius: 4px; background: rgba(255,255,255,.15); display: grid; place-items: center; }
+.st-key-link_form form, .st-key-link_form [data-testid="stForm"] { border: none; padding: 0; }
+.st-key-link_go button, .st-key-pl_refresh button, .st-key-link_remove button { background: rgba(255,255,255,.22) !important; border: none !important; color: #fff !important; }
 
 /* white text on the coloured page */
 [data-testid="stMain"] { color: #fff; }
@@ -164,30 +185,9 @@ def music_loaded(label: str) -> None:
 
 # ------------------------------------------------------------------ Music dialog
 
-@st.dialog("Music", on_dismiss="rerun")
+@st.dialog("My songs", on_dismiss="rerun")
 def music_dialog() -> None:
-    link_tab, mine_tab = st.tabs(["Paste a link", "My songs"])
-
-    with link_tab:
-        url = st.text_input(
-            "Song link",
-            value=ss.music_url if not ss.music_url.startswith("app/static/") else "",
-            placeholder="YouTube, Spotify, or .mp3 link",
-        )
-        st.caption(
-            "**YouTube** videos and playlists show their visual behind the timer. "
-            "**Spotify** tracks, albums and playlists play in a small player under the timer "
-            "(full songs if you're logged in to Spotify in this browser). "
-            "Direct **audio file** links (.mp3, .m4a, .wav, .ogg) work too."
-        )
-        if st.button("Load link", type="primary", width="stretch"):
-            error = set_music(url)
-            if error:
-                st.error(error)
-            else:
-                music_loaded(ss.music_source["label"])
-
-    with mine_tab:
+    if True:  # your own songs (paste links in the box on the right)
         songs = library.list_songs()
         if songs:
             names = [s["name"] for s in songs]
@@ -315,25 +315,21 @@ def settings_dialog() -> None:
     ).toggle("Desktop Notification", s["notify"], label_visibility=hide, width="content")
 
     section("🎧 Spotify")
+    s["album_art_background"] = row(
+        "Album Cover Background", help="Use the cover of the Spotify song that's playing as the background."
+    ).toggle("Album Cover Background", s["album_art_background"], label_visibility=hide, width="content")
     if not SPOTIFY:
-        st.caption(
-            "Add your Spotify developer app's keys to this app's Secrets to show the album cover of "
-            "whatever you're playing on Spotify as the background (steps in the README)."
-        )
+        st.caption("Add your Spotify developer keys to this app's Secrets to see your playlists (steps in the README).")
     elif ss.spotify_tokens:
-        s["album_art_background"] = row(
-            "Album Cover Background", help="Use the cover of the song playing on your Spotify as the background."
-        ).toggle("Album Cover Background", s["album_art_background"], label_visibility=hide, width="content")
+        st.caption("Spotify connected (read-only).")
         if st.button("Disconnect Spotify"):
             ss.spotify_tokens = None
+            ss.playlists = None
             ss.settings = clean_settings(s)
             st.rerun()
     else:
         st.link_button("Connect Spotify", spotify.authorize_url(SPOTIFY), type="primary")
-        st.caption(
-            "Read-only: custom-pom can only see which song is playing. Spotify opens in a new tab; "
-            "after you agree, custom-pom opens there connected. Keep using that tab."
-        )
+        st.caption("Read-only. Spotify opens in a new tab; after you agree, keep using that tab.")
 
     ss.settings = clean_settings(s)
     st.divider()
@@ -341,24 +337,24 @@ def settings_dialog() -> None:
         st.rerun()
 
 
-if label := ss.pop("music_toast", None):
-    st.toast(f"Loaded {label}. It plays when you press START, or tap ▶ to listen now.", icon="🎵")
+# ------------------------------------------------------------------ header (above the timer)
+
+LEFT, MID, RIGHT = [1, 1.35, 1]
+_, head, _ = st.columns([LEFT, MID, RIGHT], gap="large")
+with head:
+    _, head_r = st.columns([3, 2], vertical_alignment="center")
+    with head_r:
+        b1, b2 = st.columns(2)
+        if b1.button("🎵 Songs", key="hdr_music", width="stretch", help="Play your own songs"):
+            music_dialog()
+        if b2.button("⚙️ Setting", key="hdr_settings", width="stretch"):
+            settings_dialog()
+    st.html('<div class="cp-rule"></div>')
+
+left, mid, right = st.columns([LEFT, MID, RIGHT], gap="large")
 
 
-# ------------------------------------------------------------------ header
-
-head_l, head_r = st.columns([3, 2], vertical_alignment="center")
-head_l.html('<div class="cp-logo"><span class="cp-check">✓</span>custom-pom</div>')
-with head_r:
-    b1, b2 = st.columns(2)
-    if b1.button("🎵 Music", key="hdr_music", width="stretch"):
-        music_dialog()
-    if b2.button("⚙️ Setting", key="hdr_settings", width="stretch"):
-        settings_dialog()
-st.html('<div class="cp-rule"></div>')
-
-
-# ------------------------------------------------------------------ the timer
+# ------------------------------------------------------------------ middle: the timer
 
 task_now = current_task()
 prefs = {
@@ -367,54 +363,181 @@ prefs = {
     "tasks": ss.tasks,
     "spotify_refresh_token": (ss.spotify_tokens or {}).get("refresh_token"),
 }
-result = timer(
-    {
-        "settings": ss.settings,
-        "music": ss.music_source,
-        "current_task": task_now["text"] if task_now else None,
-        "prefs": prefs,
-        "hydrated": ss.hydrated,
-        "test_bell": ss.bell_nonce,
-    }
-)
+with mid:
+    result = timer(
+        {
+            "settings": ss.settings,
+            "music": ss.music_source,
+            "current_task": task_now["text"] if task_now else None,
+            "prefs": prefs,
+            "hydrated": ss.hydrated,
+            "test_bell": ss.bell_nonce,
+        }
+    )
 
 if not ss.hydrated and isinstance(result.saved, dict):
     hydrate(result.saved)
     st.rerun()
 
+
+if isinstance(result.sp, dict):
+    ss.embed_now = result.sp  # what the in-page Spotify player is doing
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def cover_for(uri: str) -> dict | None:
+    return spotify.oembed_cover(uri)
+
+
+def embed_cover() -> dict | None:
+    """Cover of the song the in-page Spotify player is playing (or its playlist's cover)."""
+    now = ss.get("embed_now") or {}
+    if not now.get("playing"):
+        return None
+    if now.get("uri"):
+        cover = cover_for(now["uri"])
+        if cover:
+            return cover
+    context = now.get("context") or ""
+    if context.startswith("spotify:playlist:"):
+        pid = context.rsplit(":", 1)[-1]
+        for pl in ss.get("playlists") or []:
+            if pl["id"] == pid and pl.get("image_large"):
+                return {"image_url": pl["image_large"], "title": pl["name"]}
+    return cover_for(context) if context else None
+
+
 @st.fragment(run_every=5)
 def spotify_now_playing() -> None:
-    """Every 5 seconds: ask Spotify what's playing and update the album-cover background."""
-    if not (SPOTIFY and ss.spotify_tokens and ss.settings["album_art_background"]):
+    """Every 5 seconds: work out which Spotify song is playing and use its cover as the background.
+
+    First the in-page Spotify player (no sign-in needed), then, if you've connected Spotify,
+    whatever is playing on your account (phone, computer, web player).
+    """
+    if not ss.settings["album_art_background"]:
         album_art(None, False)
         return
-    try:
-        ss.spotify_tokens = spotify.ensure_fresh(SPOTIFY, ss.spotify_tokens)
-        track = spotify.now_playing(ss.spotify_tokens)
-    except spotify.SpotifyError as exc:
-        if "expired" in str(exc) or "isn't connected" in str(exc):
-            ss.spotify_tokens = None
-        st.caption(f"⚠️ {exc}")
-        track = None
-    album_art(track["image_url"] if track and track["is_playing"] else None, True)
-    if track and track["is_playing"]:
+    cover, line = embed_cover(), None
+    if cover:
+        line = cover["title"]
+    elif SPOTIFY and ss.spotify_tokens:
+        try:
+            ss.spotify_tokens = spotify.ensure_fresh(SPOTIFY, ss.spotify_tokens)
+            track = spotify.now_playing(ss.spotify_tokens)
+        except spotify.SpotifyError as exc:
+            if "expired" in str(exc) or "isn't connected" in str(exc):
+                ss.spotify_tokens = None
+            st.caption(f"⚠️ {exc}")
+            track = None
+        if track and track["is_playing"] and track["image_url"]:
+            cover = {"image_url": track["image_url"]}
+            line = f'{track["title"]} · {track["artist"]}'
+    album_art(cover["image_url"] if cover else None, True)
+    if line:
         st.html(
             '<div style="text-align:center;font-size:13px;opacity:.8;margin-top:-6px">🎧 '
-            f'{html.escape(track["title"])} · {html.escape(track["artist"])}</div>'
+            f"{html.escape(line)}</div>"
         )
 
 
-if SPOTIFY and ss.spotify_tokens:
-    spotify_now_playing()
-else:
-    album_art(None, False)
+with mid:
+    if (SPOTIFY and ss.spotify_tokens) or (ss.music_source or {}).get("kind") == "spotify":
+        spotify_now_playing()
+    else:
+        album_art(None, False)
 
 if result.done and ss.settings["auto_check_tasks"] and task_now:
     task_now["done"] = True
     st.rerun()
 
 
-# ------------------------------------------------------------------ tasks
+# ------------------------------------------------------------------ left: all your Spotify playlists
+
+def load_playlists(force: bool = False) -> None:
+    if ss.get("playlists") is not None and not force:
+        return
+    try:
+        ss.spotify_tokens = spotify.ensure_fresh(SPOTIFY, ss.spotify_tokens)
+        ss.playlists = spotify.my_playlists(ss.spotify_tokens)
+        ss.playlists_error = None
+    except spotify.SpotifyError as exc:
+        ss.playlists, ss.playlists_error = [], str(exc)
+
+
+def play_playlist(pl: dict) -> None:
+    error = set_music(f"https://open.spotify.com/playlist/{pl['id']}")
+    if error:
+        st.toast(error, icon="⚠️")
+    else:
+        ss.music_source = {**ss.music_source, "label": pl["name"]}
+        ss.music_toast = pl["name"]
+
+
+with left, st.container(key="panel_playlists"):
+    t1, t2 = st.columns([5, 1], vertical_alignment="center")
+    t1.html('<div class="cp-panel-title">All playlists</div>')
+    if not SPOTIFY:
+        st.caption("Add your Spotify developer keys to this app's Secrets to see your playlists here (steps in the README).")
+    elif not ss.spotify_tokens:
+        st.link_button("Connect Spotify", spotify.authorize_url(SPOTIFY), type="primary", width="stretch")
+        st.caption("Read-only. Spotify opens in a new tab; after you agree, keep using that tab.")
+    elif not spotify.has_playlist_access(ss.spotify_tokens):
+        st.caption("custom-pom needs permission to read your playlists. Reconnect once:")
+        st.link_button("Reconnect Spotify", spotify.authorize_url(SPOTIFY), type="primary", width="stretch")
+    else:
+        if t2.button("↻", key="pl_refresh", help="Reload your playlists"):
+            load_playlists(force=True)
+        load_playlists()
+        if ss.get("playlists_error"):
+            st.caption(f"⚠️ {ss.playlists_error}")
+        elif not ss.playlists:
+            st.caption("No playlists found on your Spotify.")
+        current_uri = (ss.music_source or {}).get("spotify_uri")
+        with st.container(height=620, border=False):
+            for pl in ss.get("playlists") or []:
+                is_current = current_uri == f"spotify:playlist:{pl['id']}"
+                with st.container(key="pl_current" if is_current else f"pl_{pl['id']}"):
+                    c1, c2 = st.columns([1, 4], vertical_alignment="center", gap="small")
+                    if pl["image"]:
+                        c1.image(pl["image"], width=48)
+                    else:
+                        c1.html('<div class="cp-pl-blank">♪</div>')
+                    c2.button(pl["name"], key=f"plb_{pl['id']}", on_click=play_playlist, args=(pl,), width="stretch")
+                    bits = [f"{pl['count']} songs" if pl["count"] is not None else None, pl["owner"] or None]
+                    c2.caption(" · ".join(b for b in bits if b))
+
+
+# ------------------------------------------------------------------ right: paste a link, then tasks
+
+def load_link() -> None:
+    error = set_music(ss.get("link_box", ""))
+    if error:
+        ss.link_error = error
+    else:
+        ss.link_error = None
+        ss.music_toast = ss.music_source["label"] if ss.music_source else None
+
+
+with right:
+    with st.container(key="panel_link"):
+        st.html('<div class="cp-panel-title">Upload link</div>')
+        with st.form("link_form", border=False, clear_on_submit=False):
+            st.text_input(
+                "Paste a Spotify, YouTube or .mp3 link",
+                key="link_box",
+                placeholder="https://open.spotify.com/playlist/…",
+                label_visibility="collapsed",
+            )
+            st.form_submit_button("Play this link", key="link_go", on_click=load_link, width="stretch")
+        if ss.get("link_error"):
+            st.caption(f"⚠️ {ss.link_error}")
+        if ss.music_source:
+            n1, n2 = st.columns([3, 1], vertical_alignment="center")
+            n1.caption(f"Now loaded: **{ss.music_source['label']}**")
+            if n2.button("Remove", key="link_remove"):
+                set_music("")
+                st.rerun()
+
 
 def toggle_task(task_id: str) -> None:
     for t in ss.tasks:
@@ -431,37 +554,33 @@ def add_task() -> None:
     if text:
         ss.tasks = ss.tasks + [{"id": new_task_id(), "text": text[:120], "done": False}]
     ss.new_task = ""
-    ss.adding_task = False
 
 
-st.html('<div class="cp-tasks-head">Tasks</div>')
+with right, st.container(key="panel_tasks"):
+    st.html('<div class="cp-panel-title">Tasks</div>')
+    st.text_input(
+        "Add a task", key="new_task", on_change=add_task, max_chars=120,
+        placeholder="What are you working on? (press Enter)", label_visibility="collapsed",
+    )
+    shown = sorted(ss.tasks, key=lambda t: t["done"]) if ss.settings["check_to_bottom"] else ss.tasks
+    for task in shown:
+        is_current = task_now is not None and task["id"] == task_now["id"]
+        with st.container(key="task_current" if is_current else f"task_{task['id']}"):
+            c1, c2 = st.columns([8, 1], vertical_alignment="center")
+            c1.checkbox(
+                f"~~{task['text']}~~" if task["done"] else task["text"],
+                value=task["done"],
+                key=f"chk_{task['id']}_{int(task['done'])}",
+                on_change=toggle_task,
+                args=(task["id"],),
+            )
+            c2.button("✕", key=f"del_{task['id']}", on_click=delete_task, args=(task["id"],), help="Delete task")
+    if any(t["done"] for t in ss.tasks):
+        if st.button("Clear finished tasks", key="clear_done"):
+            ss.tasks = [t for t in ss.tasks if not t["done"]]
+            st.rerun()
+    st.caption("Saved in this browser.")
 
-shown = sorted(ss.tasks, key=lambda t: t["done"]) if ss.settings["check_to_bottom"] else ss.tasks
-for task in shown:
-    is_current = task_now is not None and task["id"] == task_now["id"]
-    with st.container(key="task_current" if is_current else f"task_{task['id']}"):
-        c1, c2 = st.columns([12, 1], vertical_alignment="center")
-        c1.checkbox(
-            f"~~{task['text']}~~" if task["done"] else task["text"],
-            value=task["done"],
-            key=f"chk_{task['id']}_{int(task['done'])}",
-            on_change=toggle_task,
-            args=(task["id"],),
-        )
-        c2.button("✕", key=f"del_{task['id']}", on_click=delete_task, args=(task["id"],), help="Delete task")
 
-if any(t["done"] for t in ss.tasks):
-    if st.button("Clear finished tasks", key="clear_done"):
-        ss.tasks = [t for t in ss.tasks if not t["done"]]
-        st.rerun()
-
-if ss.adding_task:
-    with st.container(key="newtask_form"):
-        st.text_input("What are you working on?", key="new_task", on_change=add_task, max_chars=120)
-        f1, f2 = st.columns(2)
-        f1.button("Cancel", on_click=lambda: ss.update(adding_task=False), width="stretch")
-        f2.button("Save", type="primary", on_click=add_task, width="stretch")
-else:
-    st.button("⊕ Add Task", key="add_task", on_click=lambda: ss.update(adding_task=True), width="stretch")
-
-st.caption("Your settings, music and tasks are saved in this browser.")
+if label := ss.pop("music_toast", None):
+    st.toast(f"Loaded {label}. It plays when you press START, or tap ▶ to listen now.", icon="🎵")

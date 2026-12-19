@@ -1,7 +1,7 @@
 """Optional: read what's playing on your Spotify account, to show its album cover.
 
-Read-only: the app only asks Spotify for "what's playing right now". It can't change
-your playback, playlists or account. Uses the Authorization Code flow from the Streamlit
+Read-only: the app only asks Spotify for "what's playing right now" and the list of
+your playlists. It can't change your playback, playlists or account. Uses the Authorization Code flow from the Streamlit
 server. Needs these secrets (Streamlit Cloud → App settings → Secrets, or
 .streamlit/secrets.toml locally; never commit them):
 
@@ -26,7 +26,8 @@ import requests
 AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 API_URL = "https://api.spotify.com/v1"
-SCOPES = "user-read-currently-playing"
+SCOPES = "user-read-currently-playing playlist-read-private playlist-read-collaborative"
+PLAYLIST_SCOPE = "playlist-read-private"
 STATE_MAX_AGE = 15 * 60
 
 
@@ -107,6 +108,7 @@ def _token_request(cfg: SpotifyConfig, data: dict) -> dict:
         "access_token": body["access_token"],
         "refresh_token": body.get("refresh_token") or data.get("refresh_token"),
         "expires_at": time.time() + int(body.get("expires_in", 3600)) - 60,
+        "scope": body.get("scope", ""),
     }
 
 
@@ -124,6 +126,81 @@ def ensure_fresh(cfg: SpotifyConfig, tokens: dict) -> dict:
     if not tokens.get("refresh_token"):
         raise SpotifyError("Spotify isn't connected.")
     return refresh(cfg, tokens["refresh_token"])
+
+
+def has_playlist_access(tokens: dict | None) -> bool:
+    """False if you connected before playlist access was added (reconnect once to fix)."""
+    scope = (tokens or {}).get("scope")
+    return scope is None or PLAYLIST_SCOPE in scope.split()
+
+
+# --- Your playlists ---
+
+def my_playlists(tokens: dict, limit: int = 300) -> list[dict]:
+    """All playlists in your library (yours and ones you follow), newest first like in Spotify."""
+    out: list[dict] = []
+    url = f"{API_URL}/me/playlists"
+    params = {"limit": 50, "offset": 0}
+    while url and len(out) < limit:
+        try:
+            resp = requests.get(url, headers={"Authorization": f"Bearer {tokens['access_token']}"}, params=params, timeout=10)
+        except requests.RequestException as exc:
+            raise SpotifyError(f"Couldn't reach Spotify: {exc}") from exc
+        if resp.status_code == 401:
+            raise SpotifyError("Spotify sign-in expired. Connect Spotify again in Setting.")
+        if resp.status_code != 200:
+            raise SpotifyError(f"Spotify said {resp.status_code}: {resp.text[:120]}")
+        body = resp.json()
+        out.extend(p for p in (parse_playlist(i) for i in body.get("items") or []) if p)
+        url, params = body.get("next"), None  # "next" already carries offset/limit
+    return out[:limit]
+
+
+def parse_playlist(item: dict | None) -> dict | None:
+    if not item or not item.get("id"):
+        return None
+    images = sorted((i for i in item.get("images") or [] if i and i.get("url")), key=lambda i: i.get("width") or 0)
+    # Spotify renamed playlist "tracks" to "items" in 2026; accept either.
+    count = (item.get("items") or item.get("tracks") or {}).get("total")
+    thumb = next((i["url"] for i in images if (i.get("width") or 0) >= 60), images[-1]["url"] if images else None)
+    return {
+        "id": item["id"],
+        "name": item.get("name") or "Untitled playlist",
+        "owner": (item.get("owner") or {}).get("display_name") or "",
+        "count": count,
+        "image": thumb,
+        "image_large": images[-1]["url"] if images else None,
+    }
+
+
+# --- Covers without signing in (Spotify's public oEmbed) ---
+
+OEMBED_URL = "https://open.spotify.com/oembed"
+
+
+def uri_to_url(uri: str) -> str | None:
+    """spotify:track:ID -> https://open.spotify.com/track/ID"""
+    bits = (uri or "").split(":")
+    if len(bits) == 3 and bits[0] == "spotify" and bits[1] and bits[2]:
+        return f"https://open.spotify.com/{bits[1]}/{bits[2]}"
+    return None
+
+
+def oembed_cover(uri: str) -> dict | None:
+    """Cover image and title for a Spotify track/album/playlist, with no sign-in."""
+    url = uri_to_url(uri)
+    if not url:
+        return None
+    try:
+        resp = requests.get(OEMBED_URL, params={"url": url}, timeout=8)
+    except requests.RequestException:
+        return None
+    if resp.status_code != 200:
+        return None
+    body = resp.json()
+    if not body.get("thumbnail_url"):
+        return None
+    return {"image_url": body["thumbnail_url"], "title": body.get("title", "")}
 
 
 # --- What's playing ---

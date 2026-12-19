@@ -26,12 +26,14 @@ def timer(data: dict):
     """Mount the timer. The result has:
     - `.saved`: what this browser saved last time (sent once per page load)
     - `.done`: set when a focus session finishes (for auto-checking tasks)
+    - `.sp`: {"uri", "playing", "context"} when the in-page Spotify player changes song or play/pause
     """
     return _RENDERER(
         key="custom_pom_timer",
         data=data,
         on_saved_change=lambda: None,
         on_done_change=lambda: None,
+        on_sp_change=lambda: None,
     )
 
 

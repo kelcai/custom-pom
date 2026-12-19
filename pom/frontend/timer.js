@@ -232,6 +232,8 @@ const music = {
     if (this.audio) { this.audio.pause(); this.audio.src = ""; }
     this.yt = this.sp = this.audio = null;
     this.ytReady = this.spStarted = this.spUnlocked = false;
+    if (this.spReported) S.sendEvent?.("sp", { uri: null, playing: false, context: null, at: Date.now() });
+    this.spReported = null;
     this.spState = { position: 0, duration: 0, paused: true, playing: false };
     this.kind = this.key = null;
     const frame = visual().querySelector(".cp-visual-frame");
@@ -322,6 +324,13 @@ const music = {
             this.spUnlocked = true;
             this.spStarted = true;
             S.ui?.spotify.classList.remove("cp-spotify-nudge");
+          }
+          // Tell Python which song the in-page player is on, so it can show that album cover.
+          const uri = e.data.playingURI || e.data.track?.uri || e.data.uri || null;
+          const report = `${uri}|${!isPaused}`;
+          if (report !== this.spReported) {
+            this.spReported = report;
+            S.sendEvent?.("sp", { uri, playing: !isPaused, context: src.spotify_uri, at: Date.now() });
           }
           // Loop: the embed stops at the end of a song or playlist, so start it again.
           if (ended && (S.musicWanted || S.previewing)) {
