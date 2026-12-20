@@ -52,5 +52,14 @@
     "minutes": 25.0,
     "task": null,
     "rating": null
+  },
+  {
+    "id": "4d3baa332148",
+    "start": 1797789514960,
+    "end": 1797791074960,
+    "tz": -480,
+    "minutes": 25.0,
+    "task": null,
+    "rating": null
   }
 ]
