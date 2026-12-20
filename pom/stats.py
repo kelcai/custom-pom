@@ -1,7 +1,8 @@
 """Study stats: one record per finished focus session.
 
 A record: {id, start, end (epoch ms), tz (minutes east of UTC, from the browser),
-minutes, task, rating (1-5 or None)}. Kept in the browser and, with a GitHub token,
+minutes, task, rating (1-5 or None)}, plus "deleted": True once you delete it
+from Stats (kept as a marker so an older copy elsewhere can't bring it back). Kept in the browser and, with a GitHub token,
 in data/sessions.json in the repo.
 """
 
@@ -48,21 +49,40 @@ def clean(sessions) -> list[dict]:
         rating = int(rating) if isinstance(rating, (int, float)) and 1 <= rating <= 5 else None
         task = s.get("task") if isinstance(s.get("task"), str) and s.get("task") else None
         seen.add(s["id"])
-        out.append({"id": s["id"], "start": start, "end": end, "tz": tz, "minutes": minutes,
-                    "task": task, "rating": rating})
+        rec = {"id": s["id"], "start": start, "end": end, "tz": tz, "minutes": minutes,
+               "task": task, "rating": rating}
+        if s.get("deleted") is True:
+            rec["deleted"] = True
+        out.append(rec)
     out.sort(key=lambda s: s["end"])
     return out[-MAX_SESSIONS:]
 
 
 def merge(*lists) -> list[dict]:
-    """Combine copies; for the same session, a rating on either side wins."""
+    """Combine copies; for the same session, a rating on either side wins, and so does a delete."""
     by_id: dict[str, dict] = {}
     for lst in lists:
         for s in clean(lst):
             old = by_id.get(s["id"])
-            if old is None or (s["rating"] is not None and old["rating"] is None):
+            if old is None:
                 by_id[s["id"]] = s
+                continue
+            rec = s if (s["rating"] is not None and old["rating"] is None) else old
+            if s.get("deleted") or old.get("deleted"):
+                rec = {**rec, "deleted": True}
+            by_id[s["id"]] = rec
     return clean(list(by_id.values()))
+
+
+def delete(sessions: list[dict], ids) -> list[dict]:
+    """Mark these sessions deleted. They drop out of every stat but stay as markers."""
+    ids = set(ids)
+    return [{**s, "deleted": True} if s["id"] in ids else s for s in sessions]
+
+
+def active(sessions: list[dict]) -> list[dict]:
+    """The sessions that count: everything not deleted."""
+    return [s for s in sessions if not s.get("deleted")]
 
 
 def set_rating(sessions: list[dict], session_id: str, rating: int | None) -> list[dict]:

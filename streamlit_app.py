@@ -498,17 +498,54 @@ def fmt_minutes(m: float) -> str:
     return f"{h}h {mm}m" if h else f"{mm}m"
 
 
+def recent_sessions(shown: list[dict]) -> None:
+    """The latest sessions, with a way to delete ones you started by accident."""
+    st.markdown('<div class="cp-lbl">Recent sessions · tick rows to delete them</div>', unsafe_allow_html=True)
+    rows = list(reversed(shown[-100:]))
+    recent = [{
+        "When": stats.local_start(x).strftime("%a %b %d, %I:%M %p"),
+        "Task": x["task"] or "(no task)",
+        "Minutes": round(x["minutes"]),
+        "Rating": "★" * x["rating"] if x["rating"] else "–",
+    } for x in rows]
+    # key changes after a delete so the old row selection doesn't carry over
+    picked = st.dataframe(recent, hide_index=True, width="stretch", on_select="rerun",
+                          selection_mode="multi-row", key=f"recent_{ss.get('stats_del_nonce', 0)}")
+    ids = [rows[i]["id"] for i in picked.selection.rows if i < len(rows)]
+    if not ids:
+        ss.stats_confirm = False
+        return
+    n = f"{len(ids)} session{'s' if len(ids) > 1 else ''}"
+    if not ss.get("stats_confirm"):
+        if st.button(f"🗑 Delete {n}", key="stats_del"):
+            ss.stats_confirm = True
+            st.rerun(scope="fragment")
+        return
+    st.warning(f"Delete {n} from your stats? This can't be undone.")
+    c1, c2 = st.columns(2)
+    if c1.button("Delete", type="primary", width="stretch", key="stats_del_yes"):
+        ss.sessions = stats.delete(ss.sessions, ids)
+        ss.stats_confirm = False
+        ss.stats_del_nonce = ss.get("stats_del_nonce", 0) + 1
+        save_sessions(f"Delete {n}")
+        st.toast(f"Deleted {n}.", icon="🗑")
+        st.rerun(scope="fragment")
+    if c2.button("Cancel", width="stretch", key="stats_del_no"):
+        ss.stats_confirm = False
+        st.rerun(scope="fragment")
+
+
 def stats_body() -> None:
     load_sessions()
     if ss.get("sessions_error"):
         st.caption(f"⚠️ {ss.sessions_error}")
-    if not ss.sessions:
+    if not stats.active(ss.sessions):
         st.info("No sessions yet. Each focus session you finish shows up here, with the task you were on and your 1–5 star rating.")
         return
     pick = st.segmented_control("Range", list(RANGES), default="7 days", key="stats_range", label_visibility="collapsed")
     days = RANGES.get(pick or "7 days")
     now_ms = time.time() * 1000
-    shown = stats.in_range(ss.sessions, days, now_ms)
+    shown = stats.in_range(stats.active(ss.sessions), days, now_ms)
     summ = stats.summary(shown)
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Sessions", summ["sessions"])
@@ -536,14 +573,7 @@ def stats_body() -> None:
     st.dataframe(stats.by_task(shown), hide_index=True, width="stretch",
                  column_config={"Avg rating": st.column_config.NumberColumn(format="%.1f ★")})
 
-    st.markdown('<div class="cp-lbl">Recent sessions</div>', unsafe_allow_html=True)
-    recent = [{
-        "When": stats.local_start(x).strftime("%a %b %d, %I:%M %p"),
-        "Task": x["task"] or "(no task)",
-        "Minutes": round(x["minutes"]),
-        "Rating": "★" * x["rating"] if x["rating"] else "–",
-    } for x in reversed(shown[-50:])]
-    st.dataframe(recent, hide_index=True, width="stretch")
+    recent_sessions(shown)
     st.caption("Saved in your GitHub repo (data/sessions.json)." if GITHUB
                else "Saved in this browser. Add a GitHub token to Secrets to keep stats in your repo.")
 
