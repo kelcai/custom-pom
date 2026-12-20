@@ -47,3 +47,16 @@ def test_in_range_today():
     s = [mk("old", 10, tz=0), mk("new", 99, tz=0)]
     assert [x["id"] for x in stats.in_range(s, 1, now)] == ["new"]
     assert len(stats.in_range(s, None, now)) == 2
+
+
+def test_delete_hides_session_and_survives_merge():
+    s = [mk("a", 10), mk("b", 11, rating=4)]
+    out = stats.delete(s, ["a"])
+    assert [x["id"] for x in stats.active(out)] == ["b"]
+    # an older copy without the delete (another browser, the repo) can't bring it back
+    merged = stats.merge(s, out)
+    assert [x["id"] for x in stats.active(merged)] == ["b"]
+    assert stats.merge(out, s)[0]["deleted"] is True
+    # a rating from the other copy is still kept alongside the delete
+    rated = stats.merge([mk("a", 10, rating=5)], out)
+    assert rated[0]["deleted"] is True and rated[0]["rating"] == 5
