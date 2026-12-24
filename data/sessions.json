@@ -106,5 +106,14 @@
     "minutes": 25.0,
     "task": "portfolio",
     "rating": 3
+  },
+  {
+    "id": "d8df740eed61",
+    "start": 1798143236102,
+    "end": 1798144736159,
+    "tz": -480,
+    "minutes": 25.0,
+    "task": "portfolio",
+    "rating": null
   }
 ]
