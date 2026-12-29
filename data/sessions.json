@@ -133,5 +133,14 @@
     "minutes": 25.0,
     "task": null,
     "rating": 4
+  },
+  {
+    "id": "68b0f242923c",
+    "start": 1798576988624,
+    "end": 1798578488682,
+    "tz": -480,
+    "minutes": 25.0,
+    "task": "internship applications",
+    "rating": null
   }
 ]
